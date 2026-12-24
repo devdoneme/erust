@@ -1,0 +1,27 @@
+@extends('layouts.admin')
+
+@section('content')
+    <h1>Orders</h1>
+    @if(!error.is_empty())
+        <p class="error">{{ error }}</p>
+    @endif
+    <table>
+        <tr><th>#</th><th>Customer</th><th>Total</th><th>Status</th><th>Actions</th></tr>
+        @foreach(order in orders.iter())
+            <tr>
+                <td>{{ order.id }}</td>
+                <td>{{ order.email }}</td>
+                <td>{{ order.total }}</td>
+                <td>{{ order.status }}</td>
+                <td>
+                    @foreach(action in order.actions.iter())
+                        <form method="post" action="/admin/orders/{{ order.id }}/{{ action }}">
+                            @csrf
+                            <button>{{ action }}</button>
+                        </form>
+                    @endforeach
+                </td>
+            </tr>
+        @endforeach
+    </table>
+@endsection

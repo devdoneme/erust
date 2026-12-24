@@ -1,0 +1,8 @@
+{
+    "files.associations": {
+        "*.blade.xr": "blade"
+    },
+    "material-icon-theme.files.associations": {
+        "*.blade.xr": "laravel"
+    }
+}

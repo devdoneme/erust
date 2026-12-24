@@ -1,0 +1,6 @@
+@extends('layouts.shop')
+
+@section('content')
+    <h1>Thank you for your purchase</h1>
+    <p>Your order number is {{ order_id }}.</p>
+@endsection

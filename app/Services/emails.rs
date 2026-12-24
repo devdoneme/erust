@@ -1,0 +1,44 @@
+//! Transactional mail. Messages are queued (`cargo run -- queue:work` delivers
+//! them; `MAIL_DRIVER=log` prints them). A mail failure never fails the request.
+use larust_support::mail::{mail, Mailable};
+
+/// Bodies only ever contain numbers, currency symbols and our own tokens, so nothing to escape.
+pub struct OrderConfirmation {
+    pub order_id: i64,
+    /// With its currency symbol.
+    pub grand_total: String,
+}
+
+impl Mailable for OrderConfirmation {
+    fn subject(&self) -> String {
+        format!("Your order #{} confirmation", self.order_id)
+    }
+
+    fn html_body(&self) -> String {
+        format!(
+            "<p>Thank you for your order #{}.</p><p>Total: {}</p>",
+            self.order_id,
+            self.grand_total
+        )
+    }
+}
+
+pub struct PasswordReset {
+    pub token: String,
+}
+
+impl Mailable for PasswordReset {
+    fn subject(&self) -> String {
+        "Reset your password".into()
+    }
+
+    fn html_body(&self) -> String {
+        format!("<p>Your password reset token, valid for 2 hours:</p><p><code>{}</code></p>", self.token)
+    }
+}
+
+pub async fn send<M: Mailable>(to: &str, message: M) {
+    if let Err(error) = mail().to(to).queue(message).await {
+        eprintln!("mail not queued: {error}");
+    }
+}

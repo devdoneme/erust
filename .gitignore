@@ -1,0 +1,8 @@
+/target
+.env
+.env.local
+/database/*.sqlite
+/database/*.sqlite-*
+/storage/sessions
+/storage/logs
+/storage/releases

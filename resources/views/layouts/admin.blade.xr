@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>erust admin</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 0 auto; padding: 1rem; }
+        nav a { margin-right: 1rem; }
+        table { border-collapse: collapse; width: 100%; }
+        td, th { border-bottom: 1px solid #ddd; padding: .4rem; text-align: left; }
+        td form { display: inline; }
+        .error { color: #b00020; }
+        label { display: block; margin: .5rem 0; }
+    </style>
+</head>
+<body>
+    <nav><a href="/admin/orders">Orders</a> <a href="/admin/products">Products</a></nav>
+    @yield('content')
+</body>
+</html>

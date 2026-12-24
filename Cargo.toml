@@ -1,0 +1,36 @@
+[package]
+name = "erust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+larust-core = { version = "0.23.0" }
+larust-http = { version = "0.23.0", default-features = false }
+larust-support = { version = "0.23.0", default-features = false, features = ["sqlite"] }
+tokio = { version = "1", features = ["full"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "mysql", "derive"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+dotenvy = "0.15"
+async-graphql = "7"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+
+[dev-dependencies]
+larust-testing = "0.23.0"
+larust-http = { version = "0.23.0", default-features = false }
+
+# Keep app line numbers; omit dependency debug information.
+[profile.dev]
+debug = 1
+
+[profile.dev.package."*"]
+debug = 0
+
+# Retain panic unwinding for HTTP panic handling.
+[profile.release]
+lto = "thin"
+strip = "symbols"
+incremental = false

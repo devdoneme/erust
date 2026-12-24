@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>@global(title, "erust store")</title>
+    <link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+    <nav><a href="/">Catalog</a> <a href="/cart">Cart</a> <a href="/account">Account</a> <a href="/store">Store and currency</a></nav>
+    @yield('content')
+</body>
+</html>
