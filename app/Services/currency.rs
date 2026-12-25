@@ -36,11 +36,22 @@ pub fn symbol(code: &str) -> &str {
     SYMBOLS.iter().find(|s| s.0 == code).map_or(code, |s| s.1)
 }
 
-/// `$12.50`, `¥1200`, `CHF 12.50`.
+/// `$12.50`, `¥1200`, `CHF 12.50`, and `850.000 ₫` as Vietnam writes it.
 pub fn format(cents: i64, code: &str) -> String {
     let (sign, amount) = if cents < 0 { ("-", cents.unsigned_abs()) } else { ("", cents.unsigned_abs()) };
     let space = if SYMBOLS.iter().any(|s| s.0 == code) { "" } else { " " };
     let whole = amount / 100;
+    if code == "VND" {
+        let digits = whole.to_string();
+        let mut grouped = String::new();
+        for (i, digit) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i) % 3 == 0 {
+                grouped.push('.');
+            }
+            grouped.push(digit);
+        }
+        return format!("{sign}{grouped} ₫");
+    }
     let symbol = symbol(code);
     if unit(code) == 100 && amount % 100 == 0 {
         format!("{sign}{symbol}{space}{whole}")

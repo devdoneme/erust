@@ -1,0 +1,10 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("success.title") }} – {% endblock %}
+{% block main %}
+<div class="mx-auto max-w-2xl px-4 py-16 text-center">
+    <h1 class="text-2xl font-bold sm:text-3xl">{{ t("success.title") }}</h1>
+    <p class="mt-4 text-lg">{{ t("success.number", number=order_id) }}</p>
+    <p class="mt-2 text-ink/70">{{ t("success.contact", email=email) }}</p>
+    <a href="/" class="button mt-8">{{ t("success.more") }}</a>
+</div>
+{% endblock %}

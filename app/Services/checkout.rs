@@ -3,7 +3,9 @@
 use larust_support::orm::{pool, sqlx};
 
 use super::emails::{self, OrderConfirmation};
+use super::stock;
 use super::store::{self, Store};
+use crate::models::product;
 use super::{currency, methods, price_rules, ApiError, ApiResult};
 
 #[derive(sqlx::FromRow)]
@@ -22,33 +24,36 @@ pub struct Line {
 /// Prices are those of the customer's group; tier prices also depend on the
 /// quantity and never make a line dearer. Bundles use their components' prices.
 const LINES: &str = "SELECT w.item_id, w.product_id, w.sku, w.name, w.type_id, w.qty, w.available, \
-    CASE WHEN w.type_id = 'bundle' THEN COALESCE((SELECT SUM(c.final_cents * b.qty) \
+    CASE WHEN w.type_id = 'bundle' THEN COALESCE((SELECT SUM(c.final_cents * b.qty)::BIGINT \
         FROM bundle_components b JOIN product_prices c ON c.product_id = b.child_id AND c.group_id = w.group_id \
             AND c.website_id = w.website_id \
         WHERE b.bundle_id = w.product_id), 0) \
-    ELSE MIN(f.final_cents, COALESCE((SELECT MIN(CASE t.price_type WHEN 'fixed' THEN t.amount \
+    ELSE LEAST(f.final_cents, COALESCE((SELECT MIN(CASE t.price_type WHEN 'fixed' THEN t.amount \
             ELSE w.regular - (w.regular * t.amount + 5000) / 10000 END) FROM tier_prices t \
         WHERE t.product_id = w.product_id AND t.group_id IN (-1, w.group_id) AND t.qty <= w.qty), \
         f.final_cents)) END AS price_cents \
     FROM (SELECT i.item_id, i.product_id, p.sku, COALESCE(s.name, p.name) AS name, p.type_id, i.qty, \
-            COALESCE(s.price_cents, p.price_cents) AS regular, COALESCE(s.status, 0) = 1 AS available, \
+            COALESCE(s.price_cents, p.price_cents) AS regular, (COALESCE(s.status, 0) = 1)::INT AS available, \
             COALESCE(u.group_id, 0) AS group_id, q.website_id \
         FROM quote_items i JOIN products p ON p.id = i.product_id JOIN quotes q ON q.id = i.quote_id \
         LEFT JOIN store_products s ON s.id = p.id AND s.store_id = q.store_id \
-        LEFT JOIN customers u ON u.id = q.customer_id WHERE i.quote_id = ?) w \
+        LEFT JOIN customers u ON u.id = q.customer_id WHERE i.quote_id = $1) w \
     JOIN product_prices f ON f.product_id = w.product_id AND f.group_id = w.group_id AND f.website_id = w.website_id \
     ORDER BY w.item_id";
 
 /// Tax rate for the cart's shipping country, 0 when unknown.
 const TAX_RATE: &str = "SELECT COALESCE((SELECT t.rate_bp FROM quotes q JOIN tax_rates t \
-    ON t.country_id = json_extract(q.shipping_address, '$.country_id') WHERE q.id = ?), 0)";
+    ON t.country_id = q.shipping_address::JSONB ->> 'country_id' WHERE q.id = $1), 0)";
 
 #[derive(Clone)]
 pub struct Totals {
     pub items_qty: i64,
     pub subtotal: i64,
     pub shipping: i64,
+    /// All discounts, including `manual`.
     pub discount: i64,
+    /// What a cashier took off by hand.
+    pub manual: i64,
     pub tax: i64,
     pub grand_total: i64,
 }
@@ -57,11 +62,20 @@ pub fn totals(lines: &[Line], discount: i64, tax: i64, shipping: i64) -> Totals 
     let items_qty = lines.iter().map(|l| l.qty).sum();
     let subtotal = lines.iter().map(|l| l.price_cents * l.qty).sum::<i64>();
     let grand_total = subtotal - discount + tax + shipping;
-    let mut totals = Totals { items_qty, subtotal, shipping, discount, tax, grand_total };
+    let mut totals = Totals { items_qty, subtotal, shipping, discount, manual: 0, tax, grand_total };
     for module in crate::modules::enabled() {
         module.collect_totals(&mut totals);
     }
     totals
+}
+
+/// Nothing to ship: no shipping method is needed. An empty cart is not virtual.
+pub fn is_virtual(lines: &[Line]) -> bool {
+    !lines.is_empty() && physical_qty(lines) == 0
+}
+
+fn physical_qty(lines: &[Line]) -> i64 {
+    lines.iter().filter(|l| !product::is_virtual(&l.type_id)).map(|l| l.qty).sum()
 }
 
 pub fn check_line(sku: &str, qty: i64) -> ApiResult<()> {
@@ -89,6 +103,7 @@ fn converted(lines: &[Line], base: &Totals, store: &Store) -> Totals {
         subtotal,
         shipping,
         discount,
+        manual: store.convert(base.manual),
         tax,
         grand_total: subtotal - discount + tax + shipping,
     }
@@ -135,9 +150,12 @@ async fn price(
     quote_id: &str,
     lines: &[Line],
 ) -> ApiResult<Priced> {
-    let discount = price_rules::cart_discount(tx, store, quote_id, lines).await?;
+    let mut discount = price_rules::cart_discount(tx, store, quote_id, lines).await?;
+    let left = lines.iter().map(|l| l.price_cents * l.qty).sum::<i64>() - discount.cents;
+    let manual = manual_discount(tx, store, quote_id, left).await?;
+    discount.cents += manual;
     let (tax_rate,): (i64,) = sqlx::query_as(TAX_RATE).bind(quote_id).fetch_one(&mut **tx).await?;
-    let (method,): (String,) = sqlx::query_as("SELECT shipping_method FROM quotes WHERE id = ?")
+    let (method,): (String,) = sqlx::query_as("SELECT shipping_method FROM quotes WHERE id = $1")
         .bind(quote_id)
         .fetch_one(&mut **tx)
         .await?;
@@ -151,9 +169,31 @@ async fn price(
     // Magento's default: tax the discounted goods, not the shipping.
     let goods = lines.iter().map(|l| l.price_cents * l.qty).sum::<i64>() - discount.cents;
     let tax = currency::ratio(goods, tax_rate, 10_000, store.base_unit());
-    let totals = totals(lines, discount.cents, tax, shipping);
+    let mut totals = totals(lines, discount.cents, tax, shipping);
+    totals.manual = manual;
     let shown = converted(lines, &totals, store);
-    Ok(Priced { totals, shown, discount, shippable: rate.is_some() })
+    Ok(Priced { totals, shown, discount, shippable: rate.is_some() || method == IN_STORE || is_virtual(lines) })
+}
+
+/// The cashier's discount on goods worth `left`, in the base currency.
+async fn manual_discount(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    store: &Store,
+    quote_id: &str,
+    left: i64,
+) -> ApiResult<i64> {
+    let (kind, amount): (Option<String>, i64) =
+        sqlx::query_as("SELECT manual_discount_kind, manual_discount_amount FROM quotes WHERE id = $1")
+            .bind(quote_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    Ok(match kind.as_deref() {
+        Some("percent") => currency::ratio(left, amount, 10_000, store.base_unit()),
+        // More than the goods cost, in what the shopper sees, makes them free.
+        Some(_) if amount >= store.convert(left) => left,
+        Some(_) => currency::round(store.to_base(amount), store.base_unit()).min(left),
+        None => 0,
+    })
 }
 
 async fn shipping_rates(
@@ -167,14 +207,17 @@ async fn shipping_rates(
     let (country, postcode) = match destination {
         Some((country, postcode)) => (Some(country), Some(postcode)),
         None => sqlx::query_as(
-            "SELECT json_extract(shipping_address, '$.country_id'), \
-             json_extract(shipping_address, '$.postcode') FROM quotes WHERE id = ?",
+            "SELECT shipping_address::JSONB ->> 'country_id', \
+             shipping_address::JSONB ->> 'postcode' FROM quotes WHERE id = $1",
         )
         .bind(quote_id)
         .fetch_one(&mut **tx)
         .await?,
     };
-    let items_qty = lines.iter().map(|l| l.qty).sum();
+    if is_virtual(lines) {
+        return Ok(Vec::new());
+    }
+    let items_qty = physical_qty(lines);
     let value = lines.iter().map(|l| l.price_cents * l.qty).sum::<i64>() - discount;
     methods::rates(tx, store, items_qty, value, country.as_deref(), postcode.as_deref()).await
 }
@@ -197,6 +240,11 @@ pub async fn cart_totals(quote_id: &str) -> ApiResult<(Totals, Totals)> {
     Ok((priced.totals, priced.shown))
 }
 
+/// The quote's shipping method when the goods are handed over in a shop, and
+/// the payment method then. Neither can be chosen in a web cart.
+pub const IN_STORE: &str = "pos_instore";
+pub const POS_PAYMENT: &str = "pos";
+
 pub struct Payment {
     pub method: String,
     pub po_number: Option<String>,
@@ -207,25 +255,39 @@ pub async fn place_order(quote_id: &str, payment: &Payment) -> ApiResult<i64> {
     // Dropping the transaction on any early return rolls everything back.
     let mut tx = pool()?.begin().await?;
 
-    // Writing first takes SQLite's write lock and claims the cart.
-    let claimed = sqlx::query("UPDATE quotes SET is_active = 0 WHERE id = ? AND is_active = 1")
+    // Claims the cart; a second order of the same cart waits here.
+    let claimed = sqlx::query("UPDATE quotes SET is_active = 0 WHERE id = $1 AND is_active = 1")
         .bind(quote_id)
         .execute(&mut *tx)
         .await?;
     if claimed.rows_affected() == 0 {
         return Err(ApiError::not_found("No such active cart."));
     }
+    let (order_id, _) = place_in(&mut tx, &store, quote_id, payment).await?;
+    tx.commit().await?;
+    placed(order_id).await;
+    Ok(order_id)
+}
 
+/// Turns a quote into an order inside the caller's transaction, which must
+/// already hold the write lock and own the quote. Returns the order id and the
+/// totals in the shopper's currency. After committing, call `placed`.
+pub async fn place_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    store: &Store,
+    quote_id: &str,
+    payment: &Payment,
+) -> ApiResult<(i64, Totals)> {
     let (email, address): (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT email, shipping_address FROM quotes WHERE id = ?")
+        sqlx::query_as("SELECT email, shipping_address FROM quotes WHERE id = $1")
             .bind(quote_id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
     let (Some(email), Some(address)) = (email, address) else {
         return Err(ApiError::bad_request("The shipping address is missing."));
     };
 
-    let lines = lines_in(&mut tx, &store, quote_id).await?;
+    let lines = lines_in(tx, store, quote_id).await?;
     if lines.is_empty() {
         return Err(ApiError::bad_request("The cart is empty."));
     }
@@ -237,32 +299,61 @@ pub async fn place_order(quote_id: &str, payment: &Payment) -> ApiResult<i64> {
         check_line(&line.sku, line.qty)?;
     }
 
+    let (location,): (i64,) = sqlx::query_as("SELECT stock_location_id FROM quotes WHERE id = $1")
+        .bind(quote_id)
+        .fetch_one(&mut **tx)
+        .await?;
+
     // (cart line, product, quantity) taken on behalf of bundle lines.
     let mut components = Vec::new();
+    // The same for everything that is taken, with the line's SKU for messages.
+    let mut wanted = Vec::new();
     for line in &lines {
         if line.type_id != "bundle" {
-            take_stock(&mut tx, line.product_id, line.qty, &line.sku, false).await?;
+            wanted.push((line.product_id, line.qty, line));
             continue;
         }
         let parts: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT child_id, qty FROM bundle_components WHERE bundle_id = ?",
+            "SELECT child_id, qty FROM bundle_components WHERE bundle_id = $1",
         )
         .bind(line.product_id)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
         if parts.is_empty() {
             return Err(ApiError::bad_request(format!("Product {} is not available.", line.sku)));
         }
         for (child_id, per_bundle) in parts {
-            take_stock(&mut tx, child_id, per_bundle * line.qty, &line.sku, true).await?;
+            check_enabled(tx, child_id, &line.sku).await?;
+            wanted.push((child_id, per_bundle * line.qty, line));
             components.push((line.item_id, child_id, per_bundle * line.qty));
         }
     }
+    wanted.sort_by_key(|w| w.0);
+    // What the cart held is taken for the order; nobody else can come between.
+    stock::release_cart(tx, quote_id, &wanted.iter().map(|w| w.0).collect::<Vec<_>>()).await?;
+    let in_store = payment.method == POS_PAYMENT;
+    // (cart line, product, quantity) that leaves later, when it is shipped.
+    let mut committed = Vec::new();
+    for (product_id, qty, line) in wanted {
+        let taken = if product::is_virtual(&line.type_id) {
+            // Shops hold no stock of what cannot be held, and it is not shipped.
+            let reason = if in_store { "pos_sale" } else { "order_shipped" };
+            stock::take(tx, stock::WEB, product_id, qty, reason, &format!("cart:{quote_id}")).await?
+        } else if in_store {
+            stock::take(tx, location, product_id, qty, "pos_sale", &format!("cart:{quote_id}")).await?
+        } else {
+            committed.push((line.item_id, product_id, qty));
+            stock::commit(tx, location, product_id, qty).await?
+        };
+        if !taken {
+            return Err(not_enough(&line.sku));
+        }
+    }
 
-    let Priced { totals, shown, discount, shippable } = price(&mut tx, &store, quote_id, &lines).await?;
-    let (coupon,): (Option<String>,) = sqlx::query_as("SELECT coupon_code FROM quotes WHERE id = ?")
+    let Priced { totals, shown, discount, shippable } = price(tx, store, quote_id, &lines).await?;
+    let (coupon,): (Option<String>,) = sqlx::query_as("SELECT coupon_code FROM quotes WHERE id = $1")
         .bind(quote_id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
     // Never charge more than the shopper saw because a coupon ran out meanwhile.
     if coupon.is_some() && !discount.coupon_valid {
@@ -271,7 +362,8 @@ pub async fn place_order(quote_id: &str, payment: &Payment) -> ApiResult<i64> {
     if !shippable {
         return Err(ApiError::bad_request("The shipping method is not available. Choose another one."));
     }
-    if !methods::payments_for(&store, totals.grand_total).iter().any(|(code, _)| *code == payment.method) {
+    if payment.method != POS_PAYMENT
+        && !methods::payments_for(store, totals.grand_total).iter().any(|(code, _)| *code == payment.method) {
         return Err(ApiError::bad_request("The requested payment method is not available."));
     }
     let po_number = payment.po_number.as_deref().map(str::trim).filter(|n| !n.is_empty());
@@ -283,10 +375,10 @@ pub async fn place_order(quote_id: &str, payment: &Payment) -> ApiResult<i64> {
          payment_method, subtotal_cents, shipping_cents, grand_total_cents, discount_cents, \
          customer_id, coupon_code, tax_cents, po_number, shipping_method, \
          store_id, base_currency_code, order_currency_code, base_to_order_rate_e12, order_subtotal_cents, \
-         order_discount_cents, order_tax_cents, order_shipping_cents, order_grand_total_cents) \
-         SELECT id, 'pending', ?, ?, ?, ?, ?, ?, ?, customer_id, \
-         CASE WHEN ? > 0 THEN coupon_code END, ?, ?, shipping_method, \
-         ?, ?, ?, ?, ?, ?, ?, ?, ? FROM quotes WHERE id = ? RETURNING entity_id",
+         order_discount_cents, order_tax_cents, order_shipping_cents, order_grand_total_cents, shipped, stock_location_id) \
+         SELECT id, 'pending', $1, $2, $3, $4, $5, $6, $7, customer_id, \
+         CASE WHEN $8 > 0 THEN coupon_code END, $9, $10, CASE WHEN $11 = 1 THEN '' ELSE shipping_method END, \
+         $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, stock_location_id FROM quotes WHERE id = $22 RETURNING entity_id",
     )
     .bind(email)
     .bind(address)
@@ -298,6 +390,7 @@ pub async fn place_order(quote_id: &str, payment: &Payment) -> ApiResult<i64> {
     .bind(totals.discount)
     .bind(totals.tax)
     .bind(po_number)
+    .bind(i64::from(is_virtual(&lines)))
     .bind(store.id)
     .bind(&store.base)
     .bind(&store.currency)
@@ -307,15 +400,16 @@ pub async fn place_order(quote_id: &str, payment: &Payment) -> ApiResult<i64> {
     .bind(shown.tax)
     .bind(shown.shipping)
     .bind(shown.grand_total)
+    .bind(i64::from(is_virtual(&lines)))
     .bind(quote_id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
 
     let mut order_items = std::collections::HashMap::new();
     for line in &lines {
         let (order_item_id,): (i64,) = sqlx::query_as(
             "INSERT INTO sales_order_items (order_id, sku, name, price_cents, qty_ordered, product_id, \
-             order_price_cents) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING item_id",
+             order_price_cents, is_virtual) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING item_id",
         )
         .bind(order_id)
         .bind(&line.sku)
@@ -324,59 +418,116 @@ pub async fn place_order(quote_id: &str, payment: &Payment) -> ApiResult<i64> {
         .bind(line.qty)
         .bind(line.product_id)
         .bind(store.convert(line.price_cents))
-        .fetch_one(&mut *tx)
+        .bind(i64::from(product::is_virtual(&line.type_id)))
+        .fetch_one(&mut **tx)
         .await?;
         order_items.insert(line.item_id, order_item_id);
+        if line.type_id == "downloadable" {
+            let links = sqlx::query(
+                "INSERT INTO downloadable_purchases (order_item_id, title, file, url, downloads_bought) \
+                 SELECT $1, title, file, url, max_downloads * $2 FROM downloadable_links WHERE product_id = $3 \
+                 ORDER BY sort_order, id",
+            )
+            .bind(order_item_id)
+            .bind(line.qty)
+            .bind(line.product_id)
+            .execute(&mut **tx)
+            .await?;
+            if links.rows_affected() == 0 {
+                return Err(ApiError::bad_request(format!("Product {} is not available.", line.sku)));
+            }
+        }
     }
 
+    for (line_id, product_id, qty) in committed {
+        if let Some(item) = order_items.get(&line_id) {
+            stock::record(tx, (order_id, *item), location, product_id, qty).await?;
+        }
+    }
     for (line_id, product_id, qty) in components {
-        sqlx::query("INSERT INTO sales_order_components (order_id, product_id, qty, order_item_id) VALUES (?, ?, ?, ?)")
+        sqlx::query("INSERT INTO sales_order_components (order_id, product_id, qty, order_item_id) VALUES ($1, $2, $3, $4)")
             .bind(order_id)
             .bind(product_id)
             .bind(qty)
             .bind(order_items.get(&line_id).copied())
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
-    price_rules::record_use(&mut tx, order_id, &discount.rule_ids).await?;
+    price_rules::record_use(tx, order_id, &discount.rule_ids).await?;
+    Ok((order_id, shown))
+}
 
-    tx.commit().await?;
-    if let Ok((email,)) = sqlx::query_as::<_, (String,)>(
-        "SELECT customer_email FROM sales_orders WHERE entity_id = ?",
-    )
-    .bind(order_id)
-    .fetch_one(pool()?)
-    .await
-    {
-        let message = OrderConfirmation { order_id, grand_total: store.format(shown.grand_total) };
-        emails::send(&email, message).await;
+/// What follows a committed order: the confirmation mail and the modules.
+pub async fn placed(order_id: i64) {
+    let found = match pool() {
+        Ok(pool) => sqlx::query_as::<_, (String, i64, String)>(
+            "SELECT customer_email, order_grand_total_cents, order_currency_code FROM sales_orders WHERE entity_id = $1",
+        )
+        .bind(order_id)
+        .fetch_one(pool)
+        .await
+        .ok(),
+        Err(_) => None,
+    };
+    // A sale in a shop may not have an address.
+    if let Some((email, total, code)) = found.filter(|f| !f.0.is_empty()) {
+        emails::send(&email, OrderConfirmation { order_id, grand_total: currency::format(total, &code) }).await;
     }
     for module in crate::modules::enabled() {
         module.order_placed(order_id);
     }
-    Ok(order_id)
 }
 
-async fn take_stock(
-    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
-    product_id: i64,
-    qty: i64,
-    sku: &str,
-    // A line's own status was checked for its store view already.
-    check_status: bool,
-) -> ApiResult<()> {
-    let taken =
-        sqlx::query("UPDATE products SET qty = qty - ? WHERE id = ? AND (? = 0 OR status = 1) AND qty >= ?")
-            .bind(qty)
-            .bind(product_id)
-            .bind(i64::from(check_status))
-            .bind(qty)
-            .execute(&mut **tx)
-            .await?;
-    if taken.rows_affected() == 0 {
-        return Err(ApiError::bad_request(format!(
-            "Product {sku} is not available in the requested quantity."
-        )));
+fn not_enough(sku: &str) -> ApiError {
+    ApiError::bad_request(format!("Product {sku} is not available in the requested quantity."))
+}
+
+/// A line's own status was checked for its store view already, but not that of
+/// what is in a bundle.
+async fn check_enabled(tx: &mut sqlx::Transaction<'_, sqlx::Any>, product_id: i64, sku: &str) -> ApiResult<()> {
+    sqlx::query_as::<_, (i64,)>("SELECT id FROM products WHERE id = $1 AND status = 1")
+        .bind(product_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .map(|_| ())
+        .ok_or_else(|| not_enough(sku))
+}
+
+/// Holds the cart's goods for 15 minutes, from choosing how to ship.
+pub async fn hold(quote_id: &str) -> ApiResult<()> {
+    let mut tx = pool()?.begin().await?;
+    // Locks the cart first, as ordering does.
+    let (active,): (i64,) = sqlx::query_as("SELECT is_active FROM quotes WHERE id = $1 FOR UPDATE")
+        .bind(quote_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if active != 1 {
+        return Err(ApiError::not_found("No such active cart."));
     }
+    // Virtual goods are not held: ordering takes them at once.
+    let wanted: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT i.product_id, i.qty FROM quote_items i JOIN products p ON p.id = i.product_id \
+         WHERE i.quote_id = $1 AND p.type_id = 'simple' \
+         UNION ALL SELECT b.child_id, b.qty * i.qty FROM quote_items i JOIN bundle_components b ON b.bundle_id = i.product_id \
+         WHERE i.quote_id = $1",
+    )
+    .bind(quote_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if let Some(missing) = stock::hold_cart(&mut tx, quote_id, &wanted).await? {
+        let (sku,): (String,) =
+            sqlx::query_as("SELECT sku FROM products WHERE id = $1").bind(missing).fetch_one(&mut *tx).await?;
+        return Err(not_enough(&sku));
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Before a cart changes: its own hold must not stand in its way. Goods are
+/// held again at the next checkout step.
+pub async fn unhold(quote_id: &str) -> ApiResult<()> {
+    let mut tx = pool()?.begin().await?;
+    stock::release_cart(&mut tx, quote_id, &[]).await?;
+    tx.commit().await?;
     Ok(())
 }

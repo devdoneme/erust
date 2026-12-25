@@ -112,11 +112,11 @@ async fn save_catalog(id: Option<i64>, rule: Rule) -> ApiResult<Json<Value>> {
     }
     let query = match id {
         None => "INSERT INTO catalog_rules (name, is_active, from_date, to_date, simple_action, amount, \
-            skus, category_ids, sort_order, stop_rules_processing, group_ids, website_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+            skus, category_ids, sort_order, stop_rules_processing, group_ids, website_ids) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
             RETURNING rule_id",
-        Some(_) => "UPDATE catalog_rules SET name = ?, is_active = ?, from_date = ?, to_date = ?, \
-            simple_action = ?, amount = ?, skus = ?, category_ids = ?, sort_order = ?, \
-            stop_rules_processing = ?, group_ids = ?, website_ids = ? WHERE rule_id = ? RETURNING rule_id",
+        Some(_) => "UPDATE catalog_rules SET name = $1, is_active = $2, from_date = $3, to_date = $4, \
+            simple_action = $5, amount = $6, skus = $7, category_ids = $8, sort_order = $9, \
+            stop_rules_processing = $10, group_ids = $11, website_ids = $12 WHERE rule_id = $13 RETURNING rule_id",
     };
     let mut query = sqlx::query_as::<_, (i64,)>(query)
         .bind(rule.name.trim().to_string())
@@ -147,7 +147,7 @@ async fn save_sales(id: Option<i64>, rule: Rule) -> ApiResult<Json<Value>> {
     }
     let coupon = rule.coupon_code.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
     let taken: Option<(i64,)> =
-        sqlx::query_as("SELECT rule_id FROM sales_rules WHERE coupon_code = ? AND rule_id <> ?")
+        sqlx::query_as("SELECT rule_id FROM sales_rules WHERE coupon_code = $1 AND rule_id <> $2")
             .bind(&coupon)
             .bind(id.unwrap_or(0))
             .fetch_optional(pool()?)
@@ -159,12 +159,12 @@ async fn save_sales(id: Option<i64>, rule: Rule) -> ApiResult<Json<Value>> {
         None => "INSERT INTO sales_rules (name, is_active, from_date, to_date, simple_action, amount, \
             skus, category_ids, sort_order, stop_rules_processing, group_ids, website_ids, coupon_code, discount_qty, \
             discount_step, min_subtotal_cents, uses_per_coupon, uses_per_customer) \
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING rule_id",
-        Some(_) => "UPDATE sales_rules SET name = ?, is_active = ?, from_date = ?, to_date = ?, \
-            simple_action = ?, amount = ?, skus = ?, category_ids = ?, sort_order = ?, \
-            stop_rules_processing = ?, group_ids = ?, website_ids = ?, coupon_code = ?, discount_qty = ?, discount_step = ?, \
-            min_subtotal_cents = ?, uses_per_coupon = ?, uses_per_customer = ? \
-            WHERE rule_id = ? RETURNING rule_id",
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING rule_id",
+        Some(_) => "UPDATE sales_rules SET name = $1, is_active = $2, from_date = $3, to_date = $4, \
+            simple_action = $5, amount = $6, skus = $7, category_ids = $8, sort_order = $9, \
+            stop_rules_processing = $10, group_ids = $11, website_ids = $12, coupon_code = $13, discount_qty = $14, discount_step = $15, \
+            min_subtotal_cents = $16, uses_per_coupon = $17, uses_per_customer = $18 \
+            WHERE rule_id = $19 RETURNING rule_id",
     };
     let mut query = sqlx::query_as::<_, (i64,)>(query)
         .bind(rule.name.trim().to_string())
@@ -231,7 +231,7 @@ async fn load(query: &'static str, id: i64) -> ApiResult<Value> {
 async fn load_catalog(id: i64) -> ApiResult<Json<Value>> {
     load(
         "SELECT name, is_active, from_date, to_date, simple_action, amount, skus, category_ids, \
-         sort_order, stop_rules_processing, group_ids, website_ids FROM catalog_rules WHERE rule_id = ?",
+         sort_order, stop_rules_processing, group_ids, website_ids FROM catalog_rules WHERE rule_id = $1",
         id,
     )
     .await
@@ -241,14 +241,14 @@ async fn load_catalog(id: i64) -> ApiResult<Json<Value>> {
 async fn load_sales(id: i64) -> ApiResult<Json<Value>> {
     let mut rule = load(
         "SELECT name, is_active, from_date, to_date, simple_action, amount, skus, category_ids, \
-         sort_order, stop_rules_processing, group_ids, website_ids FROM sales_rules WHERE rule_id = ?",
+         sort_order, stop_rules_processing, group_ids, website_ids FROM sales_rules WHERE rule_id = $1",
         id,
     )
     .await?;
     let (coupon, qty, step, minimum, per_coupon, per_customer, used): (Option<String>, i64, i64, i64, i64, i64, i64) =
         sqlx::query_as(
             "SELECT coupon_code, discount_qty, discount_step, min_subtotal_cents, uses_per_coupon, \
-             uses_per_customer, times_used FROM sales_rules WHERE rule_id = ?",
+             uses_per_customer, times_used FROM sales_rules WHERE rule_id = $1",
         )
         .bind(id)
         .fetch_optional(pool()?)
@@ -290,7 +290,7 @@ pub async fn show_catalog(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<
 
 pub async fn delete_catalog(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
     authorize(&headers, CATALOG_ACL).await?;
-    delete("DELETE FROM catalog_rules WHERE rule_id = ?", id).await?;
+    delete("DELETE FROM catalog_rules WHERE rule_id = $1", id).await?;
     price_rules::reindex(None).await?;
     Ok(Json(true))
 }
@@ -316,6 +316,6 @@ pub async fn show_sales(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Js
 
 pub async fn delete_sales(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
     authorize(&headers, SALES_ACL).await?;
-    delete("DELETE FROM sales_rules WHERE rule_id = ?", id).await?;
+    delete("DELETE FROM sales_rules WHERE rule_id = $1", id).await?;
     Ok(Json(true))
 }

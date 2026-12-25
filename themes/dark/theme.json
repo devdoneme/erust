@@ -1,0 +1,6 @@
+{
+  "title": "Tối",
+  "version": "1.0.0",
+  "parent": "default",
+  "defaults": { "brand": "#f2b84b", "on_brand": "#1a1408", "paper": "#15171c", "ink": "#eceef2" }
+}

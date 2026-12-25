@@ -1,0 +1,11 @@
+{% if section.data %}
+<section id="{{ section.id }}" class="mx-auto max-w-6xl px-4 py-10 sm:py-14">
+    <div class="mb-6 flex items-baseline justify-between gap-4">
+        <h2 class="text-xl font-bold sm:text-2xl">{{ section.settings.heading }}</h2>
+        <a href="{{ '/category/' ~ section.settings.category if section.settings.category else '/search' }}" class="link shrink-0 text-sm">{{ t("list.view_all") }}</a>
+    </div>
+    <div class="product-grid">
+        {% for product in section.data %}{% include "partials/card.html" %}{% endfor %}
+    </div>
+</section>
+{% endif %}

@@ -1,0 +1,8 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("newsletter.title") }} – {% endblock %}
+{% block main %}
+<div class="mx-auto max-w-2xl px-4 py-16 text-center">
+    {% if error %}{% include "partials/error.html" %}{% else %}<h1 class="text-2xl font-bold">{{ t("newsletter.thanks") }}</h1>{% endif %}
+    <a href="/" class="button mt-8">{{ t("nav.home") }}</a>
+</div>
+{% endblock %}

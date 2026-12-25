@@ -1,0 +1,3 @@
+{% extends "layout.html" %}
+{% block head %}{% if shop.url %}<link rel="canonical" href="{{ shop.url }}/">{% endif %}{% endblock %}
+{% block main %}{{ sections }}{% endblock %}

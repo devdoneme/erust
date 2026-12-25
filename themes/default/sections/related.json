@@ -1,0 +1,4 @@
+{ "label": "Sản phẩm liên quan", "data": "related", "settings": [
+  { "id": "heading", "type": "text", "label": "Tiêu đề", "default": "Có thể bạn cũng thích" },
+  { "id": "count", "type": "number", "label": "Số sản phẩm", "default": 4, "min": 2, "max": 12 }
+] }

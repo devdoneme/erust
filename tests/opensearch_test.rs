@@ -1,3 +1,5 @@
+mod support;
+
 use erust::services::{opensearch, search};
 use larust_support::axum::body::{to_bytes, Body};
 use larust_support::axum::http::Request;
@@ -10,10 +12,7 @@ async fn indexes_and_searches_opensearch() {
         eprintln!("skipped: ERUST_OPENSEARCH_TEST_URL is not set");
         return;
     };
-    let db = std::env::temp_dir().join(format!("erust-os-{}.sqlite", std::process::id()));
-    let _ = std::fs::remove_file(&db);
-    std::env::set_var("DB_CONNECTION", "sqlite");
-    std::env::set_var("DB_DATABASE", &db);
+    support::database("opensearch").await;
     std::env::set_var("OPENSEARCH_URL", &url);
     std::env::set_var("OPENSEARCH_INDEX", "erust_test");
     erust::connect_database().await.unwrap();
@@ -55,5 +54,4 @@ async fn indexes_and_searches_opensearch() {
     // An unreachable engine falls back to the SQLite index.
     std::env::set_var("OPENSEARCH_URL", "http://127.0.0.1:1");
     assert_eq!(search::products("strive", 10, 0).await.unwrap().1, 1);
-    let _ = std::fs::remove_file(&db);
 }

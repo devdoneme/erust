@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{% endblock %}{{ shop.name }}</title>
+    {% block head %}{% endblock %}
+    <link rel="stylesheet" href="{{ asset('theme.css') }}">
+    {# Colours were checked to be #rrggbb when they were saved. #}
+    <style>:root{--brand:{{ settings.brand }};--on-brand:{{ settings.on_brand }};--paper:{{ settings.paper }};--ink:{{ settings.ink }}}</style>
+    <script defer src="{{ asset('theme.js') }}"></script>
+    <script defer src="{{ asset('alpine.js') }}"></script>
+</head>
+<body class="flex min-h-screen flex-col font-{{ settings.font }} corners-{{ settings.corners }}">
+    <a href="#main" class="sr-only focus:not-sr-only">{{ t("nav.skip") }}</a>
+    {% if preview %}
+        <p class="bg-amber-300 px-4 py-2 text-center text-sm text-black">{{ t("preview.note", theme=theme) }} <a href="/admin/preview" class="font-semibold underline">{{ t("preview.end") }}</a></p>
+    {% endif %}
+    {% include "partials/header.html" %}
+    <main id="main">{% block main %}{% endblock %}</main>
+    {% include "partials/footer.html" %}
+</body>
+</html>

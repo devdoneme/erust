@@ -11,7 +11,7 @@ use crate::models::Product;
 use crate::services::{store, ApiError, ApiResult};
 
 pub(crate) async fn id_of(sku: &str, type_id: &str) -> ApiResult<i64> {
-    sqlx::query_as::<_, (i64,)>("SELECT id FROM products WHERE sku = ? AND type_id = ?")
+    sqlx::query_as::<_, (i64,)>("SELECT id FROM products WHERE sku = $1 AND type_id = $2")
         .bind(sku)
         .bind(type_id)
         .fetch_optional(pool()?)
@@ -26,8 +26,8 @@ pub async fn children(Path(sku): Path<String>) -> ApiResult<Json<Vec<Value>>> {
     let store = store::current().await?;
     let children: Vec<Product> = sqlx::query_as(
         "SELECT p.id, p.sku, p.name, p.price_cents, p.status, p.type_id, p.qty, p.final_cents \
-         FROM product_relations r JOIN store_products p ON p.id = r.child_id AND p.store_id = ? \
-         WHERE r.parent_id = ? AND p.status = 1 ORDER BY p.id",
+         FROM product_relations r JOIN store_products p ON p.id = r.child_id AND p.store_id = $1 \
+         WHERE r.parent_id = $2 AND p.status = 1 ORDER BY p.id",
     )
     .bind(store.id)
     .bind(parent)
@@ -50,7 +50,7 @@ pub async fn add_child(
     authorize(&headers, "Magento_Catalog::products").await?;
     let parent = id_of(&sku, "configurable").await?;
     let child = id_of(&body.child_sku, "simple").await?;
-    let added = sqlx::query("INSERT OR IGNORE INTO product_relations (parent_id, child_id) VALUES (?, ?)")
+    let added = sqlx::query("INSERT INTO product_relations (parent_id, child_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
         .bind(parent)
         .bind(child)
         .execute(pool()?)
@@ -68,7 +68,7 @@ pub async fn remove_child(
     authorize(&headers, "Magento_Catalog::products").await?;
     let parent = id_of(&sku, "configurable").await?;
     let child = id_of(&child_sku, "simple").await?;
-    let removed = sqlx::query("DELETE FROM product_relations WHERE parent_id = ? AND child_id = ?")
+    let removed = sqlx::query("DELETE FROM product_relations WHERE parent_id = $1 AND child_id = $2")
         .bind(parent)
         .bind(child)
         .execute(pool()?)

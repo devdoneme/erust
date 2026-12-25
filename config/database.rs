@@ -5,19 +5,6 @@ pub fn config() -> DatabaseConnections {
     let mut connections = HashMap::new();
 
     connections.insert(
-        "sqlite".to_string(),
-        ConnectionConfig {
-            driver: Driver::Sqlite,
-            host: String::new(),
-            port: 0,
-            database: larust_support::config_env::env_or("DB_DATABASE", "database/database.sqlite"),
-            username: String::new(),
-            password: String::new(),
-            charset: String::new(),
-        },
-    );
-
-    connections.insert(
         "mysql".to_string(),
         ConnectionConfig {
             driver: Driver::MySql,
@@ -48,10 +35,10 @@ pub fn config() -> DatabaseConnections {
         ConnectionConfig {
             driver: Driver::Pgsql,
             host: larust_support::config_env::env_or("DB_HOST", "127.0.0.1"),
-            port: larust_support::config_env::env_or("DB_PORT", "5432").parse::<u16>().unwrap_or(5432),
-            database: larust_support::config_env::env_or("DB_DATABASE", "larust"),
-            username: larust_support::config_env::env_or("DB_USERNAME", "root"),
-            password: larust_support::config_env::env_or("DB_PASSWORD", ""),
+            port: larust_support::config_env::env_or("DB_PORT", "55432").parse::<u16>().unwrap_or(55432),
+            database: larust_support::config_env::env_or("DB_DATABASE", "erust"),
+            username: larust_support::config_env::env_or("DB_USERNAME", "erust"),
+            password: larust_support::config_env::env_or("DB_PASSWORD", "erust"),
             charset: larust_support::config_env::env_or("DB_CHARSET", "utf8"),
         },
     );
@@ -70,7 +57,7 @@ pub fn config() -> DatabaseConnections {
     );
 
     DatabaseConnections {
-        default: larust_support::config_env::env_or("DB_CONNECTION", "sqlite"),
+        default: larust_support::config_env::env_or("DB_CONNECTION", "pgsql"),
         connections,
     }
 }

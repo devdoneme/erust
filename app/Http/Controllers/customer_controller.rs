@@ -24,7 +24,7 @@ pub(crate) async fn customer_id(headers: &HeaderMap) -> ApiResult<i64> {
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or_default();
     sqlx::query_as::<_, (i64,)>(
-        "SELECT customer_id FROM customer_tokens WHERE token_hash = ? AND expires_at > ?",
+        "SELECT customer_id FROM customer_tokens WHERE token_hash = $1 AND expires_at > $2",
     )
     .bind(digest(token))
     .bind(now())
@@ -62,7 +62,7 @@ pub async fn register(Json(body): Json<Register>) -> ApiResult<Json<Value>> {
         .map_err(|_| ApiError::bad_request("Could not process the password."))??;
 
     let created: Option<(i64,)> = sqlx::query_as(
-        "INSERT INTO customers (email, firstname, lastname, password_hash, store_id) VALUES (?, ?, ?, ?, ?) \
+        "INSERT INTO customers (email, firstname, lastname, password_hash, store_id) VALUES ($1, $2, $3, $4, $5) \
          ON CONFLICT (email) DO NOTHING RETURNING id",
     )
     .bind(&email)
@@ -90,7 +90,7 @@ pub struct Credentials {
 pub async fn token(Json(body): Json<Credentials>) -> ApiResult<Json<String>> {
     const DENIED: &str = "The account sign-in was incorrect or your account is disabled temporarily.";
     let found: Option<(i64, String)> = sqlx::query_as(
-        "SELECT id, password_hash FROM customers WHERE email = ? AND locked_until <= ?",
+        "SELECT id, password_hash FROM customers WHERE email = $1 AND locked_until <= $2",
     )
     .bind(body.username.trim())
     .bind(now())
@@ -107,8 +107,8 @@ pub async fn token(Json(body): Json<Credentials>) -> ApiResult<Json<String>> {
     if !valid {
         sqlx::query(
             "UPDATE customers SET \
-             locked_until = CASE WHEN failures + 1 >= ? THEN ? ELSE locked_until END, \
-             failures = CASE WHEN failures + 1 >= ? THEN 0 ELSE failures + 1 END WHERE id = ?",
+             locked_until = CASE WHEN failures + 1 >= $1 THEN $2 ELSE locked_until END, \
+             failures = CASE WHEN failures + 1 >= $3 THEN 0 ELSE failures + 1 END WHERE id = $4",
         )
         .bind(MAX_FAILURES)
         .bind(now() + LOCK_SECONDS)
@@ -119,14 +119,14 @@ pub async fn token(Json(body): Json<Credentials>) -> ApiResult<Json<String>> {
         return Err(ApiError::unauthorized(DENIED));
     }
 
-    sqlx::query("UPDATE customers SET failures = 0 WHERE id = ?")
+    sqlx::query("UPDATE customers SET failures = 0 WHERE id = $1")
         .bind(id)
         .execute(pool()?)
         .await?;
-    let (token,): (String,) = sqlx::query_as("SELECT lower(hex(randomblob(32)))")
+    let (token,): (String,) = sqlx::query_as("SELECT random_hex(32)")
         .fetch_one(pool()?)
         .await?;
-    sqlx::query("INSERT INTO customer_tokens (token_hash, customer_id, expires_at) VALUES (?, ?, ?)")
+    sqlx::query("INSERT INTO customer_tokens (token_hash, customer_id, expires_at) VALUES ($1, $2, $3)")
         .bind(digest(&token))
         .bind(id)
         .bind(now() + TOKEN_SECONDS)
@@ -138,7 +138,7 @@ pub async fn token(Json(body): Json<Credentials>) -> ApiResult<Json<String>> {
 pub async fn me(headers: HeaderMap) -> ApiResult<Json<Value>> {
     let id = customer_id(&headers).await?;
     let (email, firstname, lastname, group_id, store_id): (String, String, String, i64, i64) =
-        sqlx::query_as("SELECT email, firstname, lastname, group_id, store_id FROM customers WHERE id = ?")
+        sqlx::query_as("SELECT email, firstname, lastname, group_id, store_id FROM customers WHERE id = $1")
             .bind(id)
             .fetch_one(pool()?)
             .await?;
@@ -148,7 +148,7 @@ pub async fn me(headers: HeaderMap) -> ApiResult<Json<Value>> {
 
 pub(crate) async fn my_cart(headers: &HeaderMap) -> ApiResult<String> {
     let id = customer_id(headers).await?;
-    sqlx::query_as::<_, (String,)>("SELECT id FROM quotes WHERE customer_id = ? AND is_active = 1 AND website_id = ?")
+    sqlx::query_as::<_, (String,)>("SELECT id FROM quotes WHERE customer_id = $1 AND is_active = 1 AND website_id = $2")
         .bind(id)
         .bind(store::current().await?.website_id)
         .fetch_optional(pool()?)
@@ -163,8 +163,8 @@ pub async fn create_cart(headers: HeaderMap) -> ApiResult<Json<bool>> {
     let id = customer_id(&headers).await?;
     let store = cart::shop().await?;
     sqlx::query(
-        "INSERT OR IGNORE INTO quotes (id, customer_id, store_id, website_id) \
-         VALUES (lower(hex(randomblob(16))), ?, ?, ?)",
+        "INSERT INTO quotes (id, customer_id, store_id, website_id) \
+         VALUES (random_hex(16), $1, $2, $3) ON CONFLICT DO NOTHING",
     )
     .bind(id)
     .bind(store.id)

@@ -1,3 +1,5 @@
+mod support;
+
 use larust_support::axum::body::{to_bytes, Body};
 use larust_support::axum::http::{Request, StatusCode};
 use larust_support::axum::Router;
@@ -20,10 +22,7 @@ async fn call(app: &Router, method: &str, path: &str, token: &str, body: Value) 
 
 #[tokio::test]
 async fn cms_reviews_wishlist_and_newsletter() {
-    let db = std::env::temp_dir().join(format!("erust-content-{}.sqlite", std::process::id()));
-    let _ = std::fs::remove_file(&db);
-    std::env::set_var("DB_CONNECTION", "sqlite");
-    std::env::set_var("DB_DATABASE", &db);
+    support::database("content").await;
     std::env::set_var("ADMIN_TOKEN", "test-token");
     erust::connect_database().await.unwrap();
     larust_support::orm::migrate(&erust::paths().migrations()).await.unwrap();
@@ -31,6 +30,9 @@ async fn cms_reviews_wishlist_and_newsletter() {
     let _app = erust::application().unwrap();
     let api = erust::routes::api::v1().into_axum_router();
     let web = larust_http::Route::get("/page/{identifier}", erust::controllers::cms_controller::page)
+        .with_sessions(larust_support::orm::pool().unwrap(), false)
+        .await
+        .unwrap()
         .into_axum_router();
 
     let page = json!({ "page": { "identifier": "about-us", "title": "About", "content": "<script>x</script>" } });
@@ -66,5 +68,4 @@ async fn cms_reviews_wishlist_and_newsletter() {
         let email = json!({ "email": "n@example.com" });
         assert_eq!(call(&api, "POST", "/V1/newsletter/subscribe", "", email).await.0, StatusCode::OK);
     }
-    let _ = std::fs::remove_file(&db);
 }

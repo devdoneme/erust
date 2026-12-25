@@ -1,0 +1,3 @@
+{ "label": "Danh mục", "data": "categories", "settings": [
+  { "id": "heading", "type": "text", "label": "Tiêu đề", "default": "Danh mục" }
+] }

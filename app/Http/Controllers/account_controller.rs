@@ -5,25 +5,18 @@ use larust_http::axum::response::{IntoResponse, Redirect, Response};
 use larust_http::axum::{Form, Json};
 use larust_http::session::Session;
 use larust_support::orm::{pool, sqlx};
-use larust_support::serde_json::{self, json};
-use larust_support::view;
+use larust_support::serde_json::{self, json, Value};
 use serde::Deserialize;
 
 use crate::controllers::customer_controller as customer;
-use crate::controllers::storefront_controller::cart_key;
-use crate::services::{currency, ApiError, ApiResult};
+use crate::controllers::storefront_controller::{cart_key, CUSTOMER_KEY as TOKEN_KEY};
+use crate::controllers::theme_controller as theme;
+use crate::services::{currency, downloads, ApiError, ApiResult};
 
-const TOKEN_KEY: &str = "customer_token";
 
-async fn signin_view(session: &Session, error: String) -> Response {
-    let csrf_token = larust_http::csrf::token(session).await;
-    view!("shop.signin", { error, csrf_token }).into_response()
-}
-
-struct OrderRow {
-    id: i64,
-    total: String,
-    status: String,
+/// `form` is what was typed, without the passwords.
+async fn signin_view(session: &Session, error: String, form: Value) -> ApiResult<Response> {
+    theme::page(session, "signin", json!({ "error": error, "form": form })).await
 }
 
 /// GET /account - the sign-in page until there is a valid token.
@@ -34,36 +27,38 @@ pub async fn account(session: Session) -> ApiResult<Response> {
         headers.insert(header::AUTHORIZATION, value);
     }
     let Ok(Json(me)) = customer::me(headers).await else {
-        return Ok(signin_view(&session, String::new()).await);
+        return signin_view(&session, String::new(), json!({})).await;
     };
 
-    let rows: Vec<(i64, i64, String, String)> = sqlx::query_as(
-        "SELECT entity_id, order_grand_total_cents, order_currency_code, status FROM sales_orders \
-         WHERE customer_id = ? ORDER BY entity_id DESC LIMIT 50",
+    let rows: Vec<(i64, i64, String, String, i64)> = sqlx::query_as(
+        "SELECT entity_id, order_grand_total_cents, order_currency_code, status, created_at FROM sales_orders \
+         WHERE customer_id = $1 ORDER BY entity_id DESC LIMIT 50",
     )
     .bind(me["id"].as_i64().unwrap_or_default())
     .fetch_all(pool()?)
     .await?;
-    let orders: Vec<OrderRow> = rows
+    let orders: Vec<Value> = rows
         .into_iter()
-        .map(|(id, cents, code, status)| OrderRow { id, total: currency::format(cents, &code), status })
+        .map(|(id, cents, code, status, at)| {
+            json!({ "id": id, "total": currency::format(cents, &code), "status": status, "created_at": at })
+        })
         .collect();
-    let name = format!(
-        "{} {}",
-        me["firstname"].as_str().unwrap_or_default(),
-        me["lastname"].as_str().unwrap_or_default()
-    );
-    let email = me["email"].as_str().unwrap_or_default().to_string();
-    let csrf_token = larust_http::csrf::token(&session).await;
-    Ok(view!("shop.account", { name, email, orders, csrf_token }).into_response())
+    let downloads: Vec<Value> = downloads::of_customer(me["id"].as_i64().unwrap_or_default())
+        .await?
+        .iter()
+        // The path is empty until it can be downloaded.
+        .map(|d| json!({ "product": d["product_name"], "title": d["title"], "path": d["path"] }))
+        .collect();
+    let context = json!({ "customer": me, "orders": orders, "downloads": downloads });
+    theme::page(&session, "account", context).await
 }
 
 async fn sign_in(session: &Session, email: String, password: String) -> ApiResult<Response> {
-    let credentials = serde_json::from_value(json!({ "username": email, "password": password }))
+    let credentials = serde_json::from_value(json!({ "username": email.as_str(), "password": password }))
         .map_err(|_| ApiError::bad_request("Invalid sign-in."))?;
     let Json(token) = match customer::token(Json(credentials)).await {
         Ok(token) => token,
-        Err(error) => return Ok(signin_view(session, error.1).await),
+        Err(error) => return signin_view(session, error.1, json!({ "email": email })).await,
     };
     let failed = |_| ApiError::bad_request("Could not start the session.");
     // A new session id on sign-in defeats session fixation.
@@ -74,8 +69,10 @@ async fn sign_in(session: &Session, email: String, password: String) -> ApiResul
     // account already has an active one.
     if let Some(cart) = session.get::<String>(&cart_key().await?).await.ok().flatten() {
         sqlx::query(
-            "UPDATE OR IGNORE quotes SET customer_id = (SELECT id FROM customers WHERE email = ?) \
-             WHERE id = ? AND is_active = 1 AND customer_id IS NULL",
+            "UPDATE quotes SET customer_id = (SELECT id FROM customers WHERE email = $1) \
+             WHERE id = $2 AND is_active = 1 AND customer_id IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM quotes o JOIN customers c ON c.id = o.customer_id \
+                 WHERE c.email = $1 AND o.is_active = 1 AND o.website_id = quotes.website_id)",
         )
         .bind(email.trim())
         .bind(cart)
@@ -104,13 +101,14 @@ pub struct Register {
 }
 
 pub async fn register(session: Session, Form(f): Form<Register>) -> ApiResult<Response> {
+    let form = json!({ "register": true, "email": f.email, "firstname": f.firstname, "lastname": f.lastname });
     let body = serde_json::from_value(json!({
         "customer": { "email": f.email, "firstname": f.firstname, "lastname": f.lastname },
         "password": f.password,
     }))
     .map_err(|_| ApiError::bad_request("Invalid registration."))?;
     if let Err(error) = customer::register(Json(body)).await {
-        return Ok(signin_view(&session, error.1).await);
+        return signin_view(&session, error.1, form).await;
     }
     sign_in(&session, f.email, f.password).await
 }

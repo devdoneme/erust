@@ -1,0 +1,11 @@
+{% set s = section.settings %}
+<section id="{{ section.id }}" class="relative isolate overflow-hidden {{ 'bg-ink' if s.image else 'bg-brand/8' }}">
+    {% if s.image %}
+        <img src="{{ s.image }}" alt="" class="absolute inset-0 -z-10 size-full object-cover opacity-60">
+    {% endif %}
+    <div class="mx-auto max-w-6xl px-4 py-16 sm:py-24 {{ 'text-center' if s.align == 'center' }} {{ 'text-paper' if s.image }}">
+        <h1 class="max-w-2xl text-3xl font-bold text-balance sm:text-5xl {{ 'mx-auto' if s.align == 'center' }}">{{ s.heading }}</h1>
+        {% if s.text %}<p class="mt-4 max-w-xl whitespace-pre-line sm:text-lg {{ 'mx-auto' if s.align == 'center' }}">{{ s.text }}</p>{% endif %}
+        {% if s.button and s.link %}<a href="{{ s.link }}" class="button mt-8">{{ s.button }}</a>{% endif %}
+    </div>
+</section>

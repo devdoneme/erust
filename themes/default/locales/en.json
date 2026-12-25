@@ -1,0 +1,18 @@
+{
+  "nav": { "skip": "Skip to content", "menu": "Categories", "search": "Search products", "yours": "Yours", "account": "Account", "cart": "Cart, {count} items", "categories": "Categories", "all": "All products", "home": "Home", "path": "Where you are", "store": "Store and currency" },
+  "preview": { "note": "You are previewing “{theme}”; shoppers do not see it yet.", "end": "End preview" },
+  "list": { "view_all": "View all", "results": "Results for “{q}”", "total": "{count} products", "none": "No products found.", "filter": "Filter", "price": "Price ({currency})", "min": "From", "max": "To", "apply": "Filter", "clear": "Clear filters", "sort": "Sort by", "sort_new": "Newest", "sort_price_asc": "Lowest price", "sort_price_desc": "Highest price", "sort_name": "Name A–Z", "pages": "Pages", "previous": "Previous", "next": "Next" },
+  "value": { "true": "Yes", "false": "No" },
+  "product": { "from": "From {price}", "sold_out": "Sold out", "add": "Add to cart", "not_made": "Not available", "qty": "Quantity", "sku": "SKU", "specs": "Specifications", "choose": "Choose one" },
+  "review": { "title": "Reviews", "average": "{average}/5 from {count} reviews", "stars": "{count} out of 5 stars" },
+  "cart": { "title": "Your cart", "empty": "Your cart is empty.", "shop": "Continue shopping", "subtotal": "Subtotal", "discount": "Discount", "tax": "Tax", "shipping": "Shipping", "total": "Total", "update": "Update", "remove": "Remove", "coupon": "Coupon code", "apply": "Apply", "checkout": "Checkout" },
+  "checkout": { "title": "Checkout", "who": "Contact", "where": "Deliver to", "shipping": "Shipping", "payment": "Payment", "po_number": "Purchase order number", "agree": "I accept all of the above", "order": "Place order", "summary": "Your order", "back": "Change the cart" },
+  "form": { "lastname": "Last name", "firstname": "First name", "telephone": "Telephone", "email": "Email", "street": "Street", "city": "City", "country": "Country", "postcode": "Postcode", "password": "Password", "new_password": "Password (8 characters or more)" },
+  "carrier": {}, "payment": {},
+  "success": { "title": "Thank you for your purchase", "number": "Your order number is {number}.", "contact": "We will write to {email}.", "more": "Continue shopping" },
+  "account": { "title": "My account", "signin": "Sign in", "create": "Create an account", "register": "Register", "signout": "Sign out", "orders": "My orders", "no_orders": "You have no orders yet.", "downloads": "My downloads", "not_yet": "not available" },
+  "status": { "pending": "Pending", "processing": "Processing", "complete": "Complete", "holded": "On hold", "canceled": "Canceled", "closed": "Refunded" },
+  "store": { "now": "You are shopping in {store}, prices in {currency}.", "store": "Store", "currency": "Currency" },
+  "newsletter": { "title": "Newsletter", "email": "Your email", "send": "Subscribe", "thanks": "Thank you for subscribing." },
+  "missing": { "title": "Page not found", "text": "This page is gone, or the address is not right." }
+}

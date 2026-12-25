@@ -1,0 +1,4 @@
+{ "label": "Đăng ký nhận tin", "settings": [
+  { "id": "heading", "type": "text", "label": "Tiêu đề", "default": "Nhận tin khuyến mãi" },
+  { "id": "text", "type": "text", "label": "Nội dung", "default": "Để lại email, chúng tôi báo khi có hàng mới." }
+] }

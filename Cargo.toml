@@ -6,9 +6,9 @@ edition = "2021"
 [dependencies]
 larust-core = { version = "0.23.0" }
 larust-http = { version = "0.23.0", default-features = false }
-larust-support = { version = "0.23.0", default-features = false, features = ["sqlite"] }
+larust-support = { version = "0.23.0", default-features = false, features = ["postgres", "mysql"] }
 tokio = { version = "1", features = ["full"] }
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "mysql", "derive"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "mysql", "derive"] }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 tower = { version = "0.5", features = ["util"] }
@@ -16,6 +16,10 @@ tower-http = { version = "0.6", features = ["fs"] }
 dotenvy = "0.15"
 async-graphql = "7"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+jsonschema = { version = "0.67.0", default-features = false }
+redis = { version = "1.8.5", default-features = false, features = ["tokio-comp", "streams"] }
+hmac = "0.12"
+minijinja = { version = "2.24", features = ["json", "loader", "urlencode"] }
 
 
 [dev-dependencies]

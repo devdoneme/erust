@@ -1,0 +1,44 @@
+@import "tailwindcss" source(none);
+/* A child theme with classes of its own has its own src/theme.css, which
+   imports this file and names its folder with @source too. */
+@source "../**/*.html";
+@source "../assets/theme.js";
+@source inline("font-{sans,serif}");
+
+@theme inline {
+    --color-brand: var(--brand);
+    --color-on-brand: var(--on-brand);
+    --color-paper: var(--paper);
+    --color-ink: var(--ink);
+    --radius-box: var(--box);
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    --font-serif: Georgia, "Times New Roman", serif;
+}
+
+@layer base {
+    body { background: var(--paper); color: var(--ink); --box: 0.5rem; }
+    .corners-square { --box: 0; }
+    .corners-round { --box: 1rem; }
+    :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    [x-cloak] { display: none !important; }
+}
+
+@layer components {
+    .button { @apply inline-flex cursor-pointer items-center justify-center rounded-box bg-brand px-5 py-2.5 font-semibold text-on-brand hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50; }
+    .field { @apply rounded-box border border-ink/25 bg-paper px-3 py-2 text-base text-ink placeholder:text-ink/50; }
+    label > .field { @apply mt-1 block; }
+    .chip { @apply inline-flex min-h-10 cursor-pointer items-center rounded-box border border-ink/25 px-3 py-1.5 text-sm hover:border-brand; }
+    .chip.is-chosen { @apply border-brand bg-brand text-on-brand; }
+    .chip.is-off { @apply text-ink/40 line-through; }
+    .icon-button { @apply inline-grid size-11 cursor-pointer place-items-center rounded-box hover:text-brand; }
+    .link { @apply cursor-pointer underline decoration-ink/30 underline-offset-4 hover:text-brand; }
+    .tag { @apply absolute top-2 left-2 rounded-box px-2 py-0.5 text-xs font-semibold; }
+    .option { @apply mb-2 flex cursor-pointer items-center gap-3 rounded-box border border-ink/20 px-4 py-3 has-checked:border-brand; }
+    .product-grid { @apply grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 lg:grid-cols-4; }
+    .product-grid.is-beside { @apply lg:grid-cols-3; }
+
+    /* Folded away on a phone only once scripts can unfold them again. */
+    .js .menu:not(.is-open), .js .filters:not(.is-open) { @apply max-lg:hidden; }
+    html:not(.js) .needs-script { display: none; }
+    .submenu { @apply lg:invisible lg:absolute lg:top-full lg:left-0 lg:min-w-48 lg:rounded-box lg:border lg:border-ink/10 lg:bg-paper lg:p-3 lg:shadow-lg lg:group-focus-within:visible lg:group-hover:visible; }
+}

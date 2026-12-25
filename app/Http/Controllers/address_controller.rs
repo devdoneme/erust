@@ -40,7 +40,7 @@ pub async fn add(headers: HeaderMap, Json(body): Json<SaveAddress>) -> ApiResult
     }
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO customer_addresses (customer_id, firstname, lastname, street, city, postcode, \
-         country_id, telephone) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+         country_id, telephone) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
     )
     .bind(customer)
     .bind(a.firstname)
@@ -61,7 +61,7 @@ pub async fn list(headers: HeaderMap) -> ApiResult<Json<Value>> {
     let customer = customer_id(&headers).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT id, firstname, lastname, street, city, postcode, country_id, telephone \
-         FROM customer_addresses WHERE customer_id = ? ORDER BY id",
+         FROM customer_addresses WHERE customer_id = $1 ORDER BY id",
     )
     .bind(customer)
     .fetch_all(pool()?)
@@ -76,7 +76,7 @@ pub async fn list(headers: HeaderMap) -> ApiResult<Json<Value>> {
 /// Only the owner's address matches, so another customer's id answers 404.
 pub async fn remove(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
     let customer = customer_id(&headers).await?;
-    let done = sqlx::query("DELETE FROM customer_addresses WHERE id = ? AND customer_id = ?")
+    let done = sqlx::query("DELETE FROM customer_addresses WHERE id = $1 AND customer_id = $2")
         .bind(id)
         .bind(customer)
         .execute(pool()?)
@@ -94,17 +94,17 @@ pub struct ForgotPassword {
 
 /// PUT /V1/customers/password - always true, so accounts cannot be probed.
 pub async fn forgot_password(Json(body): Json<ForgotPassword>) -> ApiResult<Json<bool>> {
-    let found: Option<(i64, String)> = sqlx::query_as("SELECT id, email FROM customers WHERE email = ?")
+    let found: Option<(i64, String)> = sqlx::query_as("SELECT id, email FROM customers WHERE email = $1")
         .bind(body.email.trim())
         .fetch_optional(pool()?)
         .await?;
     let Some((id, email)) = found else { return Ok(Json(true)) };
-    let (token,): (String,) = sqlx::query_as("SELECT lower(hex(randomblob(32)))")
+    let (token,): (String,) = sqlx::query_as("SELECT random_hex(32)")
         .fetch_one(pool()?)
         .await?;
     // At most one mail a minute per account.
     let issued = sqlx::query(
-        "INSERT INTO password_resets (customer_id, token_hash, expires_at) VALUES (?, ?, ?) \
+        "INSERT INTO password_resets (customer_id, token_hash, expires_at) VALUES ($1, $2, $3) \
          ON CONFLICT (customer_id) DO UPDATE SET token_hash = excluded.token_hash, \
          expires_at = excluded.expires_at WHERE password_resets.expires_at <= excluded.expires_at - 60",
     )
@@ -140,8 +140,8 @@ pub async fn reset_password(Json(body): Json<ResetPassword>) -> ApiResult<Json<b
 
     let mut tx = pool()?.begin().await?;
     let used: Option<(i64,)> = sqlx::query_as(
-        "DELETE FROM password_resets WHERE token_hash = ? AND expires_at > ? \
-         AND customer_id = (SELECT id FROM customers WHERE email = ?) RETURNING customer_id",
+        "DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > $2 \
+         AND customer_id = (SELECT id FROM customers WHERE email = $3) RETURNING customer_id",
     )
     .bind(digest(&reset_token))
     .bind(now())
@@ -149,12 +149,12 @@ pub async fn reset_password(Json(body): Json<ResetPassword>) -> ApiResult<Json<b
     .fetch_optional(&mut *tx)
     .await?;
     let (id,) = used.ok_or_else(|| ApiError::bad_request("The password token is expired or invalid."))?;
-    sqlx::query("UPDATE customers SET password_hash = ?, failures = 0, locked_until = 0 WHERE id = ?")
+    sqlx::query("UPDATE customers SET password_hash = $1, failures = 0, locked_until = 0 WHERE id = $2")
         .bind(hash)
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM customer_tokens WHERE customer_id = ?")
+    sqlx::query("DELETE FROM customer_tokens WHERE customer_id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;

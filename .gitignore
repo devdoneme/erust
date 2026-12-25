@@ -6,3 +6,7 @@
 /storage/sessions
 /storage/logs
 /storage/releases
+/storage/downloadable
+/admin/node_modules
+/public/assets/admin
+/themes/node_modules

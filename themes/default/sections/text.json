@@ -1,0 +1,4 @@
+{ "label": "Đoạn văn", "settings": [
+  { "id": "heading", "type": "text", "label": "Tiêu đề", "default": "Về chúng tôi" },
+  { "id": "text", "type": "textarea", "label": "Nội dung", "default": "" }
+] }

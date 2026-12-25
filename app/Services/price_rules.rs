@@ -33,36 +33,38 @@ struct CatalogRule {
 }
 
 const CATALOG_RULES: &str = "SELECT rule_id, simple_action, amount, stop_rules_processing \
-    FROM catalog_rules WHERE is_active = 1 AND COALESCE(from_date, '0000-01-01') <= ? \
-    AND COALESCE(to_date, '9999-12-31') >= ? \
-    AND (group_ids = '[]' OR ? IN (SELECT value FROM json_each(group_ids))) \
-    AND (website_ids = '[]' OR ? IN (SELECT value FROM json_each(website_ids))) \
+    FROM catalog_rules WHERE is_active = 1 AND COALESCE(from_date, '0000-01-01') <= $1 \
+    AND COALESCE(to_date, '9999-12-31') >= $2 \
+    AND (group_ids = '[]' OR $3 IN (SELECT value::BIGINT FROM jsonb_array_elements_text(group_ids::JSONB))) \
+    AND (website_ids = '[]' OR $4 IN (SELECT value::BIGINT FROM jsonb_array_elements_text(website_ids::JSONB))) \
     ORDER BY sort_order, rule_id";
 
 /// Bundles are left out: their price is the sum of their components.
 const CATALOG_MATCHES: &str = "SELECT p.id, b.price_cents FROM products p \
-    JOIN product_regular_prices b ON b.product_id = p.id AND b.website_id = ? \
-    JOIN catalog_rules r ON r.rule_id = ? \
-    WHERE p.type_id <> 'bundle' AND (? IS NULL OR p.sku = ?) \
-    AND (r.skus = '[]' OR p.sku IN (SELECT value FROM json_each(r.skus))) \
+    JOIN product_regular_prices b ON b.product_id = p.id AND b.website_id = $1 \
+    JOIN catalog_rules r ON r.rule_id = $2 \
+    WHERE p.type_id <> 'bundle' AND ($3 IS NULL OR p.sku = $4) \
+    AND (r.skus = '[]' OR p.sku IN (SELECT value FROM jsonb_array_elements_text(r.skus::JSONB))) \
     AND (r.category_ids = '[]' OR p.id IN (SELECT x.product_id FROM category_product_index x \
-        WHERE x.category_id IN (SELECT value FROM json_each(r.category_ids))))";
+        WHERE x.category_id IN (SELECT value::BIGINT FROM jsonb_array_elements_text(r.category_ids::JSONB))))";
 
 /// Recomputes the catalog rule prices of one product, or of all of them.
 /// Three days are stored, so prices change at midnight without a job running.
 pub async fn reindex(sku: Option<&str>) -> ApiResult<()> {
     let unit = store::current().await?.base_unit();
     let mut tx = pool()?.begin().await?;
+    // One at a time: two of them would insert the same rows.
+    sqlx::query("SELECT pg_advisory_xact_lock(1)").execute(&mut *tx).await?;
     sqlx::query(
         "DELETE FROM catalogrule_product_price \
-         WHERE ? IS NULL OR product_id = (SELECT id FROM products WHERE sku = ?)",
+         WHERE $1 IS NULL OR product_id = (SELECT id FROM products WHERE sku = $2)",
     )
     .bind(sku)
     .bind(sku)
     .execute(&mut *tx)
     .await?;
     let (yesterday, today, tomorrow): (String, String, String) =
-        sqlx::query_as("SELECT date('now', '-1 day'), date('now'), date('now', '+1 day')")
+        sqlx::query_as("SELECT day_of(unixepoch() - 86400), today(), day_of(unixepoch() + 86400)")
             .fetch_one(&mut *tx)
             .await?;
     let groups: Vec<(i64,)> = sqlx::query_as("SELECT id FROM customer_groups").fetch_all(&mut *tx).await?;
@@ -103,7 +105,7 @@ pub async fn reindex(sku: Option<&str>) -> ApiResult<()> {
         for (id, (price, _)) in prices {
             sqlx::query(
                 "INSERT INTO catalogrule_product_price (product_id, website_id, group_id, rule_date, price_cents) \
-                 VALUES (?, ?, ?, ?, ?)",
+                 VALUES ($1, $2, $3, $4, $5)",
             )
             .bind(id)
             .bind(website)
@@ -115,6 +117,20 @@ pub async fn reindex(sku: Option<&str>) -> ApiResult<()> {
         }
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// The same for a product and its variants.
+pub async fn reindex_family(parent: i64) -> ApiResult<()> {
+    let skus: Vec<(String,)> = sqlx::query_as(
+        "SELECT sku FROM products WHERE id = $1 OR id IN (SELECT child_id FROM product_relations WHERE parent_id = $1)",
+    )
+    .bind(parent)
+    .fetch_all(pool()?)
+    .await?;
+    for (sku,) in skus {
+        crate::controllers::catalog_controller::reindex_product(&sku).await?;
+    }
     Ok(())
 }
 
@@ -133,13 +149,13 @@ pub struct SalesRule {
 /// per-customer limits only bind signed-in customers, as in Magento.
 const SALES_RULES: &str = "SELECT r.rule_id, r.coupon_code, r.simple_action, r.amount, \
     r.discount_qty, r.discount_step, r.stop_rules_processing \
-    FROM sales_rules r JOIN quotes q ON q.id = ? \
+    FROM sales_rules r JOIN quotes q ON q.id = $1 \
     LEFT JOIN customers c ON c.id = q.customer_id \
-    WHERE r.is_active = 1 AND r.min_subtotal_cents <= ? \
-    AND (r.website_ids = '[]' OR q.website_id IN (SELECT value FROM json_each(r.website_ids))) \
-    AND (r.group_ids = '[]' OR COALESCE(c.group_id, 0) IN (SELECT value FROM json_each(r.group_ids))) \
-    AND COALESCE(r.from_date, '0000-01-01') <= date('now') \
-    AND COALESCE(r.to_date, '9999-12-31') >= date('now') \
+    WHERE r.is_active = 1 AND r.min_subtotal_cents <= $2 \
+    AND (r.website_ids = '[]' OR q.website_id IN (SELECT value::BIGINT FROM jsonb_array_elements_text(r.website_ids::JSONB))) \
+    AND (r.group_ids = '[]' OR COALESCE(c.group_id, 0) IN (SELECT value::BIGINT FROM jsonb_array_elements_text(r.group_ids::JSONB))) \
+    AND COALESCE(r.from_date, '0000-01-01') <= today() \
+    AND COALESCE(r.to_date, '9999-12-31') >= today() \
     AND (r.coupon_code IS NULL OR r.coupon_code = q.coupon_code) \
     AND (r.uses_per_coupon = 0 OR r.times_used < r.uses_per_coupon) \
     AND (r.uses_per_customer = 0 OR q.customer_id IS NULL OR r.uses_per_customer > ( \
@@ -148,11 +164,11 @@ const SALES_RULES: &str = "SELECT r.rule_id, r.coupon_code, r.simple_action, r.a
     ORDER BY r.sort_order, r.rule_id";
 
 const SALES_MATCHES: &str = "SELECT i.item_id FROM quote_items i \
-    JOIN products p ON p.id = i.product_id JOIN sales_rules r ON r.rule_id = ? \
-    WHERE i.quote_id = ? \
-    AND (r.skus = '[]' OR p.sku IN (SELECT value FROM json_each(r.skus))) \
+    JOIN products p ON p.id = i.product_id JOIN sales_rules r ON r.rule_id = $1 \
+    WHERE i.quote_id = $2 \
+    AND (r.skus = '[]' OR p.sku IN (SELECT value FROM jsonb_array_elements_text(r.skus::JSONB))) \
     AND (r.category_ids = '[]' OR p.id IN (SELECT x.product_id FROM category_product_index x \
-        WHERE x.category_id IN (SELECT value FROM json_each(r.category_ids))))";
+        WHERE x.category_id IN (SELECT value::BIGINT FROM jsonb_array_elements_text(r.category_ids::JSONB))))";
 
 /// What `rule` takes off each line, given what is `left` of each line's price
 /// after earlier rules. `matched` marks the lines the rule covers.
@@ -234,15 +250,34 @@ pub async fn cart_discount(
     Ok(result)
 }
 
-/// Records that an order used these rules. The caller holds the write lock and
-/// has just checked the limits in the same transaction.
+/// Records that an order used these rules. The limits are checked again, now
+/// with each rule locked: another order may have used one up meanwhile.
 pub async fn record_use(tx: &mut Tx<'_>, order_id: i64, rule_ids: &[i64]) -> ApiResult<()> {
+    let mut rule_ids = rule_ids.to_vec();
+    // Always in the same order, so two orders cannot wait for each other.
+    rule_ids.sort_unstable();
     for rule_id in rule_ids {
-        sqlx::query("UPDATE sales_rules SET times_used = times_used + 1 WHERE rule_id = ?")
-            .bind(rule_id)
-            .execute(&mut **tx)
-            .await?;
-        sqlx::query("INSERT INTO sales_order_rules (order_id, rule_id) VALUES (?, ?)")
+        let used = sqlx::query(
+            "UPDATE sales_rules SET times_used = times_used + 1 \
+             WHERE rule_id = $1 AND (uses_per_coupon = 0 OR times_used < uses_per_coupon)",
+        )
+        .bind(rule_id)
+        .execute(&mut **tx)
+        .await?;
+        let (allowed,): (i64,) = sqlx::query_as(
+            "SELECT (r.uses_per_customer = 0 OR o.customer_id IS NULL OR r.uses_per_customer > ( \
+                SELECT COUNT(*) FROM sales_order_rules u JOIN sales_orders x ON x.entity_id = u.order_id \
+                WHERE u.rule_id = r.rule_id AND x.customer_id = o.customer_id AND x.status <> 'canceled'))::INT \
+             FROM sales_rules r JOIN sales_orders o ON o.entity_id = $1 WHERE r.rule_id = $2",
+        )
+        .bind(order_id)
+        .bind(rule_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        if used.rows_affected() == 0 || allowed == 0 {
+            return Err(super::ApiError::bad_request("The coupon code isn't valid anymore. Remove it to continue."));
+        }
+        sqlx::query("INSERT INTO sales_order_rules (order_id, rule_id) VALUES ($1, $2)")
             .bind(order_id)
             .bind(rule_id)
             .execute(&mut **tx)
@@ -254,8 +289,8 @@ pub async fn record_use(tx: &mut Tx<'_>, order_id: i64, rule_ids: &[i64]) -> Api
 /// Gives the uses back when an order is canceled.
 pub async fn release_use(tx: &mut Tx<'_>, order_id: i64) -> ApiResult<()> {
     sqlx::query(
-        "UPDATE sales_rules SET times_used = MAX(times_used - 1, 0) \
-         WHERE rule_id IN (SELECT rule_id FROM sales_order_rules WHERE order_id = ?)",
+        "UPDATE sales_rules SET times_used = GREATEST(times_used - 1, 0) \
+         WHERE rule_id IN (SELECT rule_id FROM sales_order_rules WHERE order_id = $1)",
     )
     .bind(order_id)
     .execute(&mut **tx)

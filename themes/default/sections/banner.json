@@ -1,0 +1,8 @@
+{ "label": "Ảnh bìa", "settings": [
+  { "id": "heading", "type": "text", "label": "Tiêu đề", "default": "Hàng mới đã về" },
+  { "id": "text", "type": "textarea", "label": "Nội dung", "default": "Chọn món bạn thích, chúng tôi giao tận nhà." },
+  { "id": "button", "type": "text", "label": "Chữ trên nút", "default": "Xem sản phẩm" },
+  { "id": "link", "type": "url", "label": "Nút dẫn tới", "default": "/search" },
+  { "id": "image", "type": "image", "label": "Ảnh nền (địa chỉ ảnh)", "default": "" },
+  { "id": "align", "type": "select", "label": "Canh chữ", "default": "left", "options": [ { "value": "left", "label": "Trái" }, { "value": "center", "label": "Giữa" } ] }
+] }

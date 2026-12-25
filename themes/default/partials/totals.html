@@ -1,0 +1,7 @@
+<dl class="space-y-2 text-sm">
+    <div class="flex justify-between"><dt>{{ t("cart.subtotal") }}</dt><dd>{{ cart.subtotal }}</dd></div>
+    {% if cart.discount %}<div class="flex justify-between"><dt>{{ t("cart.discount") }}{% if cart.coupon %} ({{ cart.coupon }}){% endif %}</dt><dd>-{{ cart.discount }}</dd></div>{% endif %}
+    {% if cart.tax %}<div class="flex justify-between"><dt>{{ t("cart.tax") }}</dt><dd>{{ cart.tax }}</dd></div>{% endif %}
+    <div class="flex justify-between"><dt>{{ t("cart.shipping") }}</dt><dd>{{ cart.shipping }}</dd></div>
+    <div class="flex justify-between border-t border-ink/15 pt-3 text-lg font-bold"><dt>{{ t("cart.total") }}</dt><dd>{{ cart.total }}</dd></div>
+</dl>

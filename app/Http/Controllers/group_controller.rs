@@ -50,7 +50,7 @@ pub async fn create(headers: HeaderMap, Json(body): Json<SaveGroup>) -> ApiResul
         return Err(ApiError::bad_request("A group code of 1 to 32 characters is required."));
     }
     let (id,): (i64,) =
-        sqlx::query_as("INSERT INTO customer_groups (code) VALUES (?) ON CONFLICT (code) DO NOTHING RETURNING id")
+        sqlx::query_as("INSERT INTO customer_groups (code) VALUES ($1) ON CONFLICT (code) DO NOTHING RETURNING id")
             .bind(code)
             .fetch_optional(pool()?)
             .await?
@@ -68,14 +68,14 @@ pub struct Assign {
 /// PUT /V1/customers/{id}/group
 pub async fn assign(headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<Assign>) -> ApiResult<Json<bool>> {
     authorize(&headers, "Magento_Customer::manage").await?;
-    let known: Option<(i64,)> = sqlx::query_as("SELECT id FROM customer_groups WHERE id = ? AND id > 0")
+    let known: Option<(i64,)> = sqlx::query_as("SELECT id FROM customer_groups WHERE id = $1 AND id > 0")
         .bind(body.group_id)
         .fetch_optional(pool()?)
         .await?;
     if known.is_none() {
         return Err(ApiError::bad_request("No such customer group."));
     }
-    let done = sqlx::query("UPDATE customers SET group_id = ? WHERE id = ?")
+    let done = sqlx::query("UPDATE customers SET group_id = $1 WHERE id = $2")
         .bind(body.group_id)
         .bind(id)
         .execute(pool()?)
@@ -106,7 +106,7 @@ struct TierPrice {
 impl TierPrice {
     /// (product id, group id); the group is -1 for all of them.
     async fn ids(&self, tx: &mut sqlx::Transaction<'_, sqlx::Any>) -> ApiResult<(i64, i64)> {
-        let (product,): (i64,) = sqlx::query_as("SELECT id FROM products WHERE sku = ? AND type_id <> 'bundle'")
+        let (product,): (i64,) = sqlx::query_as("SELECT id FROM products WHERE sku = $1 AND type_id <> 'bundle'")
             .bind(&self.sku)
             .fetch_optional(&mut **tx)
             .await?
@@ -114,7 +114,7 @@ impl TierPrice {
         if self.customer_group.eq_ignore_ascii_case(ALL_GROUPS) {
             return Ok((product, -1));
         }
-        let (group,): (i64,) = sqlx::query_as("SELECT id FROM customer_groups WHERE code = ?")
+        let (group,): (i64,) = sqlx::query_as("SELECT id FROM customer_groups WHERE code = $1")
             .bind(&self.customer_group)
             .fetch_optional(&mut **tx)
             .await?
@@ -139,7 +139,7 @@ pub async fn save_tier_prices(headers: HeaderMap, Json(body): Json<TierPrices>) 
         }
         let (product, group) = p.ids(&mut tx).await?;
         sqlx::query(
-            "INSERT INTO tier_prices (product_id, group_id, qty, price_type, amount) VALUES (?, ?, ?, ?, ?) \
+            "INSERT INTO tier_prices (product_id, group_id, qty, price_type, amount) VALUES ($1, $2, $3, $4, $5) \
              ON CONFLICT (product_id, group_id, qty) DO UPDATE SET \
              price_type = excluded.price_type, amount = excluded.amount",
         )
@@ -160,7 +160,7 @@ pub async fn delete_tier_prices(headers: HeaderMap, Json(body): Json<TierPrices>
     let mut tx = pool()?.begin().await?;
     for p in &body.prices {
         let (product, group) = p.ids(&mut tx).await?;
-        let gone = sqlx::query("DELETE FROM tier_prices WHERE product_id = ? AND group_id = ? AND qty = ?")
+        let gone = sqlx::query("DELETE FROM tier_prices WHERE product_id = $1 AND group_id = $2 AND qty = $3")
             .bind(product)
             .bind(group)
             .bind(p.quantity)
@@ -184,7 +184,7 @@ pub async fn tier_prices(headers: HeaderMap, Json(body): Json<Skus>) -> ApiResul
     let rows: Vec<(String, Option<String>, i64, String, i64)> = sqlx::query_as(
         "SELECT p.sku, g.code, t.qty, t.price_type, t.amount FROM tier_prices t \
          JOIN products p ON p.id = t.product_id LEFT JOIN customer_groups g ON g.id = t.group_id \
-         WHERE p.sku IN (SELECT value FROM json_each(?)) ORDER BY p.id, t.group_id, t.qty",
+         WHERE p.sku IN (SELECT value FROM jsonb_array_elements_text($1::JSONB)) ORDER BY p.id, t.group_id, t.qty",
     )
     .bind(json!(body.skus).to_string())
     .fetch_all(pool()?)
@@ -219,8 +219,8 @@ pub async fn save_table_rates(headers: HeaderMap, Json(body): Json<TableRates>) 
             return Err(ApiError::bad_request("Every rate needs a country and postcode ('*' for any) and valid amounts."));
         }
         let added = sqlx::query(
-            "INSERT OR IGNORE INTO shipping_tablerates (country_id, postcode, min_subtotal_cents, price_cents) \
-             VALUES (?, ?, ?, ?)",
+            "INSERT INTO shipping_tablerates (country_id, postcode, min_subtotal_cents, price_cents) \
+             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
         )
         .bind(country)
         .bind(postcode)

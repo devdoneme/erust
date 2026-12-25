@@ -1,3 +1,5 @@
+mod support;
+
 use larust_support::axum::body::{to_bytes, Body};
 use larust_support::axum::http::{Request, StatusCode};
 use larust_support::axum::Router;
@@ -58,10 +60,7 @@ fn pay(method: &str) -> Value {
 // One test function: the database pool and env vars are process-wide.
 #[tokio::test]
 async fn groups_methods_and_customer_graphql() {
-    let db = std::env::temp_dir().join(format!("erust-groups-{}.sqlite", std::process::id()));
-    let _ = std::fs::remove_file(&db);
-    std::env::set_var("DB_CONNECTION", "sqlite");
-    std::env::set_var("DB_DATABASE", &db);
+    support::database("groups_methods").await;
     std::env::set_var("ADMIN_TOKEN", ADMIN);
     std::env::set_var("SHIPPING_METHODS", "flatrate,tablerate,freeshipping");
     std::env::set_var("PAYMENT_METHODS", "checkmo,purchaseorder");
@@ -209,5 +208,4 @@ async fn groups_methods_and_customer_graphql() {
 
     std::env::set_var("SHIPPING_METHODS", "flatrat");
     assert!(erust::services::methods::validate().is_err());
-    let _ = std::fs::remove_file(&db);
 }

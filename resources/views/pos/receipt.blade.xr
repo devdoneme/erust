@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="{{ words.lang }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ words.receipt }} {{ order }}</title>
+    <style>
+        body { font: 13px/1.4 ui-monospace, monospace; width: 72mm; margin: 0 auto; padding: 4mm 0; color: #000; background: #fff; }
+        h1 { font-size: 16px; margin: 0; }
+        .center { text-align: center; white-space: pre-wrap; }
+        table { width: 100%; border-collapse: collapse; border-top: 1px dashed #000; margin: .5rem 0; }
+        td { vertical-align: top; padding: 2px 0; }
+        td:last-child { text-align: right; white-space: nowrap; }
+        .total td { font-weight: bold; font-size: 15px; }
+        p { margin: 0; }
+        button { font: 16px system-ui, sans-serif; padding: .6rem 1.5rem; display: block; margin: 1rem auto; }
+        @media print { button { display: none; } }
+    </style>
+</head>
+<body>
+    <h1 class="center">{{ store }}</h1>
+    @if(!address.is_empty())
+        <p class="center">{{ address }}</p>
+    @endif
+    @if(!telephone.is_empty())
+        <p class="center">{{ telephone }}</p>
+    @endif
+    <p>{{ words.receipt }} #{{ order }}</p>
+    <p>{{ date }}</p>
+    <p>{{ register }}, {{ cashier }}</p>
+    @if(!customer.is_empty())
+        <p>{{ words.customer }}: {{ customer }}</p>
+    @endif
+    <table>
+        @foreach(item in items.iter())
+            <tr><td>{{ item.qty }} x {{ item.name }}</td><td>{{ item.total }}</td></tr>
+        @endforeach
+    </table>
+    <table>
+        <tr><td>{{ words.subtotal }}</td><td>{{ subtotal }}</td></tr>
+        @if(!discount.is_empty())
+            <tr><td>{{ words.discount }}</td><td>{{ discount }}</td></tr>
+        @endif
+        @if(!tax.is_empty())
+            <tr><td>{{ words.tax }}</td><td>{{ tax }}</td></tr>
+        @endif
+        <tr class="total"><td>{{ words.total }}</td><td>{{ total }}</td></tr>
+        @foreach(p in payments.iter())
+            <tr><td>{{ p.label }}</td><td>{{ p.amount }}</td></tr>
+        @endforeach
+        @if(!change.is_empty())
+            <tr><td>{{ words.change }}</td><td>{{ change }}</td></tr>
+        @endif
+        @foreach(p in refunds.iter())
+            <tr><td>{{ p.label }}</td><td>{{ p.amount }}</td></tr>
+        @endforeach
+    </table>
+    @if(!note.is_empty())
+        <p>{{ note }}</p>
+    @endif
+    @if(!footer.is_empty())
+        <p class="center">{{ footer }}</p>
+    @endif
+    <button onclick="print()">{{ words.print }}</button>
+</body>
+</html>

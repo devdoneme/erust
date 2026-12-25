@@ -1,21 +1,25 @@
 //! Server-rendered storefront. The cart id lives in the session, and every
 //! cart action goes through the REST cart handlers so the rules are the same.
-use std::collections::HashMap;
-
 use larust_http::axum::extract::{Path, Query};
+use larust_http::axum::http::{header, HeaderMap};
 use larust_http::axum::response::{IntoResponse, Redirect, Response};
 use larust_http::axum::{Form, Json};
 use larust_http::session::Session;
 use larust_support::orm::{pool, sqlx};
 use larust_support::serde_json::{self, json, Value};
-use larust_support::view;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::controllers::cart_controller as cart;
-use crate::models::product::COLUMNS;
+use crate::controllers::content_controller::agreements;
+use crate::controllers::theme_controller as theme;
+use crate::models::product::{is_virtual, COLUMNS};
 use crate::models::Product;
 use crate::services::store::{self, Store};
-use crate::services::{methods, search, ApiError, ApiResult};
+use crate::services::listing::{self, Wanted};
+use crate::services::{methods, ApiError, ApiResult};
+
+/// The signed-in customer's token in the session.
+pub(crate) const CUSTOMER_KEY: &str = "customer_token";
 
 /// Carts belong to a website, so the session keeps one for each.
 pub(crate) async fn cart_key() -> ApiResult<String> {
@@ -25,82 +29,248 @@ pub(crate) async fn cart_key() -> ApiResult<String> {
     })
 }
 
-struct Card {
-    id: i64,
-    sku: String,
-    name: String,
-    price: String,
-}
-
 /// An amount from a REST answer, already in the shopper's currency.
 fn amount(store: &Store, value: &Value) -> String {
     store.format((value.as_f64().unwrap_or_default() * 100.0).round() as i64)
 }
 
-fn card(store: &Store, p: Product) -> Card {
-    Card { id: p.id, price: store.format(store.convert(p.final_cents)), sku: p.sku, name: p.name }
+type Pairs = Vec<(String, String)>;
+
+const PAGE_SIZE: i64 = 24;
+
+/// Reads `?q=&a_size=M&a_size=L&min=&max=&sort=&page=`. What makes no sense is
+/// left out: an address someone typed or shared should still show something.
+fn wanted(pairs: &Pairs, category: i64) -> Wanted {
+    let mut w = Wanted { category, page: 1, size: PAGE_SIZE, count: true, ..Wanted::default() };
+    let cents = |v: &str| v.trim().parse::<f64>().ok().filter(|v| (0.0..=1e9).contains(v)).map(|v| (v * 100.0).round() as i64);
+    for (key, value) in pairs {
+        match key.as_str() {
+            "q" => w.q = value.trim().chars().take(200).collect(),
+            "min" => w.price.0 = cents(value),
+            "max" => w.price.1 = cents(value),
+            "sort" if ["price_asc", "price_desc", "name"].contains(&value.as_str()) => w.sort = value.clone(),
+            "page" => w.page = value.parse::<i64>().unwrap_or(1).clamp(1, 10_000),
+            key => {
+                let Some(name) = key.strip_prefix("a_").filter(|n| !n.is_empty() && !value.is_empty()) else { continue };
+                let room = w.attributes.len() < 12;
+                match w.attributes.iter_mut().find(|(n, _)| n == name) {
+                    Some((_, values)) if values.len() < 50 => values.push(value.clone()),
+                    Some(_) => {}
+                    None if room => w.attributes.push((name.into(), vec![value.clone()])),
+                    None => {}
+                }
+            }
+        }
+    }
+    w
 }
 
-/// The theme named by `THEME`. Only built-in names, so no path comes from config.
-pub async fn theme() -> Response {
-    let css = match larust_support::config_env::env("THEME").as_str() {
-        "dark" => include_str!("../../../resources/themes/dark.css"),
-        _ => include_str!("../../../resources/themes/default.css"),
-    };
-    ([(larust_http::axum::http::header::CONTENT_TYPE, "text/css")], css).into_response()
+/// The same address with another page number.
+fn page_url(path: &str, pairs: &Pairs, page: i64) -> String {
+    let mut query = reqwest::Url::parse("http://shop/").expect("a constant address");
+    {
+        let mut to = query.query_pairs_mut();
+        to.extend_pairs(pairs.iter().filter(|(k, v)| k != "page" && !v.is_empty()));
+        if page > 1 {
+            to.append_pair("page", &page.to_string());
+        }
+    }
+    match query.query() {
+        Some(q) if !q.is_empty() => format!("{path}?{q}"),
+        _ => path.into(),
+    }
 }
 
-pub async fn home(Query(query): Query<HashMap<String, String>>) -> ApiResult<Response> {
-    let q = query.get("q").cloned().unwrap_or_default();
+/// Everything a list of products needs, for search and categories alike.
+async fn listed(path: &str, pairs: &Pairs, w: Wanted, filters: Vec<Value>) -> ApiResult<Value> {
+    let (products, total) = listing::find(&w).await?;
+    let more = total > listing::COUNTED;
+    let total = total.min(listing::COUNTED);
+    let pages = (total + PAGE_SIZE - 1) / PAGE_SIZE;
+    let filters: Vec<Value> = filters
+        .into_iter()
+        .map(|mut f| {
+            let chosen = w.attributes.iter().find(|(n, _)| f["name"] == **n).map(|(_, v)| v.as_slice()).unwrap_or_default();
+            f["values"] = f["values"].as_array().into_iter().flatten()
+                .map(|v| json!({ "value": v, "checked": chosen.iter().any(|c| v == c) })).collect();
+            f
+        })
+        .collect();
+    let given = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).unwrap_or_default();
+    // Around the current page only.
+    let near: Vec<Value> = (1..=pages).filter(|p| (p - w.page).abs() <= 2)
+        .map(|p| json!({ "number": p, "url": page_url(path, pairs, p), "current": p == w.page })).collect();
+    Ok(json!({
+        "path": path, "q": w.q, "products": products, "total": total, "more": more, "filters": filters, "sort": w.sort,
+        "min": given("min"), "max": given("max"),
+        "filtered": !w.attributes.is_empty() || w.price != (None, None),
+        "clear_url": page_url(path, &pairs.iter().filter(|(k, _)| k == "q").cloned().collect(), 1),
+        "pagination": {
+            "pages": near, "count": pages,
+            "previous": (w.page > 1).then(|| page_url(path, pairs, w.page - 1)),
+            "next": (w.page < pages).then(|| page_url(path, pairs, w.page + 1)),
+        },
+    }))
+}
+
+pub async fn home(session: Session, Query(pairs): Query<Pairs>) -> ApiResult<Response> {
+    if pairs.iter().any(|(k, v)| k == "q" && !v.trim().is_empty()) {
+        return search_page(&session, &pairs).await;
+    }
+    theme::page(&session, "home", json!({})).await
+}
+
+async fn search_page(session: &Session, pairs: &Pairs) -> ApiResult<Response> {
+    let context = listed("/search", pairs, wanted(pairs, 0), Vec::new()).await?;
+    theme::page(session, "search", context).await
+}
+
+/// GET /search - everything, or what `q` finds.
+pub async fn search(session: Session, Query(pairs): Query<Pairs>) -> ApiResult<Response> {
+    search_page(&session, &pairs).await
+}
+
+/// A category shoppers may see: its name here, parent and schema.
+async fn visible_category(id: i64) -> ApiResult<Option<(String, i64, Value)>> {
+    let row: Option<(String, i64, String)> = sqlx::query_as(
+        "SELECT COALESCE(v.name, c.name), c.parent_id, c.attribute_schema::TEXT FROM categories c \
+         LEFT JOIN category_store_values v ON v.category_id = c.id AND v.store_id = $1 \
+         WHERE c.id = $2 AND c.parent_id IS NOT NULL AND COALESCE(v.is_active, c.is_active) = 1",
+    )
+    .bind(store::current().await?.id)
+    .bind(id)
+    .fetch_optional(pool()?)
+    .await?;
+    Ok(row.map(|(name, parent, schema)| (name, parent, serde_json::from_str(&schema).unwrap_or_default())))
+}
+
+async fn category_page(session: &Session, id: i64, pairs: &Pairs) -> ApiResult<Response> {
     let store = store::current().await?;
-    let items: Vec<Product> = if q.trim().is_empty() {
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {COLUMNS} FROM store_products p WHERE p.store_id = ? AND p.status = 1 ORDER BY p.id LIMIT 50"
-        )))
-        .bind(store.id)
-        .fetch_all(pool()?)
-        .await?
-    } else {
-        search::products(&q, 50, 0).await?.0
-    };
-    let products: Vec<Card> = items.into_iter().map(|p| card(&store, p)).collect();
-    Ok(view!("shop.home", { q, products }).into_response())
+    let (name, parent, schema) = visible_category(id).await?.ok_or_else(|| ApiError::not_found("Page not found."))?;
+    let path = format!("/category/{id}");
+    let mut context = listed(&path, pairs, wanted(pairs, id), listing::filters(id, &schema).await?).await?;
+    let above = if parent == store.root_category_id { None } else { visible_category(parent).await? };
+    context["category"] = json!({
+        "id": id, "name": name, "children": listing::categories(id, 1).await?,
+        "parent": above.map(|(name, ..)| json!({ "name": name, "url": format!("/category/{parent}") })),
+    });
+    theme::page(session, "category", context).await
+}
+
+pub async fn category(session: Session, Path(id): Path<i64>, Query(pairs): Query<Pairs>) -> ApiResult<Response> {
+    let result = category_page(&session, id, &pairs).await;
+    theme::or_missing(&session, result).await
+}
+
+/// An attribute's value for people; true and false are the theme's to word.
+fn readable(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => json!(items.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).collect::<Vec<_>>().join(", ")),
+        Value::String(_) | Value::Bool(_) => value.clone(),
+        other => json!(other.to_string()),
+    }
 }
 
 // Pages are addressed by id because a SKU may contain slashes.
 async fn product_page(session: &Session, id: i64, error: String) -> ApiResult<Response> {
     let store = store::current().await?;
-    let product: Product = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM store_products p WHERE p.store_id = ? AND p.id = ? AND p.status = 1"
-    )))
-    .bind(store.id)
-    .bind(id)
-    .fetch_optional(pool()?)
-    .await?
-    .ok_or_else(|| ApiError::not_found("Page not found."))?;
-
-    // A configurable product is bought through one of its variants.
-    let choices: Vec<Card> = if product.type_id == "configurable" {
-        let variants: Vec<Product> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {COLUMNS} FROM product_relations r JOIN store_products p ON p.id = r.child_id \
-             WHERE p.store_id = ? AND r.parent_id = ? AND p.status = 1 ORDER BY p.id"
-        )))
+    let one = |from: &str, end: &str| format!("SELECT {COLUMNS} FROM {from} WHERE p.store_id = $1 AND p.status = 1 AND {end}");
+    let product: Product = sqlx::query_as(sqlx::AssertSqlSafe(one("store_products p", "p.id = $2")))
         .bind(store.id)
         .bind(id)
-        .fetch_all(pool()?)
-        .await?;
-        variants.into_iter().map(|p| card(&store, p)).collect()
-    } else {
-        vec![Card { id, sku: product.sku.clone(), name: product.name.clone(), price: String::new() }]
+        .fetch_optional(pool()?)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Page not found."))?;
+    let (category, specs): (Option<i64>, String) =
+        sqlx::query_as("SELECT category_id, specs::TEXT FROM products WHERE id = $1").bind(id).fetch_one(pool()?).await?;
+    let category = match category {
+        Some(id) => visible_category(id).await?.map(|(name, _, schema)| (id, name, schema)),
+        None => None,
     };
+    let schema = category.as_ref().map(|c| c.2.clone()).unwrap_or_default();
+    let specs: Vec<Value> = serde_json::from_str::<Value>(&specs).unwrap_or_default().as_object().into_iter().flatten()
+        .filter(|(_, v)| !v.is_object())
+        .map(|(name, v)| json!({ "label": listing::label(name, &schema["properties"][name]), "value": readable(v) }))
+        .collect();
 
-    let csrf_token = larust_http::csrf::token(session).await;
-    let Card { sku, name, price, .. } = card(&store, product);
-    Ok(view!("shop.product", { id, sku, name, price, choices, error, csrf_token }).into_response())
+    // A configurable product is bought through one of its variants, a grouped
+    // one through its members.
+    let choices: Vec<Product> = match product.type_id.as_str() {
+        "configurable" => {
+            let sql = one("product_relations r JOIN store_products p ON p.id = r.child_id", "r.parent_id = $2 ORDER BY p.id");
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(store.id).bind(id).fetch_all(pool()?).await?
+        }
+        "grouped" => {
+            let sql = one("product_links l JOIN store_products p ON p.id = l.linked_id",
+                "l.product_id = $2 AND l.link_type = 'associated' ORDER BY l.position, p.id");
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(store.id).bind(id).fetch_all(pool()?).await?
+        }
+        _ => Vec::new(),
+    };
+    let options: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT p.id, p.variant_options::TEXT FROM product_relations r JOIN products p ON p.id = r.child_id WHERE r.parent_id = $1",
+    )
+    .bind(id)
+    .fetch_all(pool()?)
+    .await?;
+    let mut axes: Vec<(String, Vec<Value>)> = Vec::new();
+    let choices: Vec<Value> = choices
+        .iter()
+        .map(|p| {
+            let mut card = listing::card(&store, p, p.qty);
+            let own: Value = options.iter().find(|o| o.0 == p.id).and_then(|o| serde_json::from_str(&o.1).ok()).unwrap_or_default();
+            let texts: serde_json::Map<String, Value> = own.as_object().into_iter().flatten()
+                .map(|(name, v)| (name.clone(), json!(readable(v).as_str().map_or_else(|| v.to_string(), str::to_string)))).collect();
+            for (name, value) in &texts {
+                match axes.iter_mut().find(|(n, _)| n == name) {
+                    Some((_, values)) if !values.contains(value) => values.push(value.clone()),
+                    Some(_) => {}
+                    None => axes.push((name.clone(), vec![value.clone()])),
+                }
+            }
+            card["options"] = Value::Object(texts);
+            card
+        })
+        .collect();
+    let axes: Vec<Value> = axes
+        .into_iter()
+        .map(|(name, mut values)| {
+            let about = &schema["properties"][&name];
+            if let Some(order) = about["enum"].as_array() {
+                let texts: Vec<Value> = order.iter().map(|v| json!(v.as_str().map_or_else(|| v.to_string(), str::to_string))).collect();
+                values.sort_by_key(|v| texts.iter().position(|t| t == v).unwrap_or(usize::MAX));
+            }
+            json!({ "name": name, "label": listing::label(&name, about), "values": values })
+        })
+        .collect();
+
+    let reviews: Vec<(String, String, String, i64)> = sqlx::query_as(
+        "SELECT nickname, title, detail, rating FROM reviews WHERE product_id = $1 AND status = 'approved' ORDER BY id DESC LIMIT 50",
+    )
+    .bind(id)
+    .fetch_all(pool()?)
+    .await?;
+    let stars = reviews.iter().map(|r| r.3).sum::<i64>() as f64 / reviews.len().max(1) as f64;
+    let any_left = choices.iter().any(|c| c["sold_out"] == false);
+    let mut shown = listing::card(&store, &product, if product.type_id == "configurable" { i64::from(any_left) } else { product.qty });
+    shown["type"] = json!(product.type_id);
+    shown["specs"] = json!(specs);
+    shown["category"] = json!(category.map(|(id, name, _)| json!({ "id": id, "name": name, "url": format!("/category/{id}") })));
+    theme::page(session, "product", json!({
+        "product": shown, "choices": choices, "axes": axes, "error": error,
+        "reviews": {
+            "count": reviews.len(), "average": (stars * 10.0).round() / 10.0,
+            "items": reviews.into_iter().map(|(name, title, detail, rating)| json!({
+                "nickname": name, "title": title, "detail": detail, "rating": rating,
+            })).collect::<Vec<_>>(),
+        },
+    }))
+    .await
 }
 
 pub async fn product(session: Session, Path(id): Path<i64>) -> ApiResult<Response> {
-    product_page(&session, id, String::new()).await
+    let result = product_page(&session, id, String::new()).await;
+    theme::or_missing(&session, result).await
 }
 
 /// The session's cart, if it has not been ordered or cleaned up since.
@@ -137,64 +307,86 @@ pub async fn add(session: Session, Form(form): Form<AddForm>) -> ApiResult<Respo
     }
 }
 
-struct Line {
-    id: i64,
-    name: String,
-    qty: i64,
-    price: String,
-}
-
-struct Choice {
-    code: String,
-    title: String,
+/// The cart as the cart and checkout pages show it; `None` when it is empty.
+async fn cart_context(session: &Session) -> ApiResult<Option<Value>> {
+    let store = store::current().await?;
+    let Some(id) = current_cart(session).await else { return Ok(None) };
+    let Json(rows) = cart::items(Path(id.clone())).await?;
+    let rows = rows.as_array().cloned().unwrap_or_default();
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let Json(totals) = cart::totals(Path(id.clone())).await?;
+    // Only shown when there is one.
+    let some = |v: f64| (v != 0.0).then(|| amount(&store, &json!(v)));
+    let number = |key: &str| totals[key].as_f64().unwrap_or_default();
+    let cents = (number("base_grand_total") * 100.0).round() as i64;
+    let saved: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT coupon_code FROM quotes WHERE id = $1").bind(&id).fetch_optional(pool()?).await?;
+    let nothing_to_ship = rows.iter().all(|r| is_virtual(r["product_type"].as_str().unwrap_or_default()));
+    let choice = |code: &str, title: &str| json!({ "code": code, "title": title });
+    let carriers: Vec<Value> =
+        if nothing_to_ship { Vec::new() } else { methods::carriers(&store).iter().map(|c| choice(c.0, c.2)).collect() };
+    let payments: Vec<Value> = methods::payments_for(&store, cents).iter().map(|p| choice(p.0, p.1)).collect();
+    let Json(wanted) = agreements().await?;
+    let manual: Vec<&Value> = wanted.as_array().into_iter().flatten().filter(|a| a["mode"] == "manual").collect();
+    Ok(Some(json!({
+        "items": rows.iter().map(|r| json!({
+            "id": r["item_id"], "sku": r["sku"], "name": r["name"], "qty": r["qty"], "price": amount(&store, &r["price"]),
+            "total": amount(&store, &json!(r["price"].as_f64().unwrap_or_default() * r["qty"].as_f64().unwrap_or_default())),
+        })).collect::<Vec<_>>(),
+        "subtotal": amount(&store, &totals["subtotal"]),
+        "discount": some(-number("discount_amount")), "tax": some(number("tax_amount")),
+        "shipping": amount(&store, &totals["shipping_amount"]), "total": amount(&store, &totals["grand_total"]),
+        "coupon": saved.and_then(|(code,)| code), "carriers": carriers, "payments": payments,
+        "agreements": manual,
+        // Sent back by the checkbox, so a change made meanwhile is noticed.
+        "agreement_ids": manual.iter().map(|a| a["agreement_id"].to_string()).collect::<Vec<_>>().join(","),
+    })))
 }
 
 async fn cart_page(session: &Session, error: String) -> ApiResult<Response> {
-    let store = store::current().await?;
-    let mut items = Vec::new();
-    let (mut subtotal, mut shipping, mut total) = (String::new(), String::new(), String::new());
-    let (mut discount, mut tax) = (String::new(), String::new());
-    let (mut coupon, mut cents) = (String::new(), -1);
-    if let Some(id) = current_cart(session).await {
-        let Json(rows) = cart::items(Path(id.clone())).await?;
-        items = rows
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|row| Line {
-                id: row["item_id"].as_i64().unwrap_or_default(),
-                name: row["name"].as_str().unwrap_or_default().to_string(),
-                qty: row["qty"].as_i64().unwrap_or_default(),
-                price: amount(&store, &row["price"]),
-            })
-            .collect();
-        let Json(totals) = cart::totals(Path(id.clone())).await?;
-        subtotal = amount(&store, &totals["subtotal"]);
-        // Only shown when there is one.
-        let some = |v: &Value| if v.as_f64() == Some(0.0) { String::new() } else { amount(&store, v) };
-        discount = some(&json!(-totals["discount_amount"].as_f64().unwrap_or_default()));
-        tax = some(&totals["tax_amount"]);
-        shipping = amount(&store, &totals["shipping_amount"]);
-        total = amount(&store, &totals["grand_total"]);
-        cents = (totals["base_grand_total"].as_f64().unwrap_or_default() * 100.0).round() as i64;
-        let saved: Option<(Option<String>,)> = sqlx::query_as("SELECT coupon_code FROM quotes WHERE id = ?")
-            .bind(&id)
-            .fetch_optional(pool()?)
-            .await?;
-        coupon = saved.and_then(|(code,)| code).unwrap_or_default();
-    }
-    let option = |code: &str, title: &str| Choice { code: code.into(), title: title.into() };
-    let carriers: Vec<Choice> = methods::carriers(&store).iter().map(|c| option(c.0, c.2)).collect();
-    let payments: Vec<Choice> = methods::payments_for(&store, cents).iter().map(|p| option(p.0, p.1)).collect();
-    let csrf_token = larust_http::csrf::token(session).await;
-    Ok(view!("shop.cart", {
-        items, subtotal, discount, tax, shipping, total, carriers, payments, coupon, error, csrf_token
-    })
-    .into_response())
+    theme::page(session, "cart", json!({ "cart": cart_context(session).await?, "error": error })).await
 }
 
 pub async fn cart_view(session: Session) -> ApiResult<Response> {
     cart_page(&session, String::new()).await
+}
+
+async fn checkout_page(session: &Session, error: String, form: Value) -> ApiResult<Response> {
+    let Some(cart) = cart_context(session).await? else { return Ok(Redirect::to("/cart").into_response()) };
+    let Json(countries) = crate::controllers::feed_controller::countries().await;
+    theme::page(session, "checkout", json!({ "cart": cart, "error": error, "form": form, "countries": countries })).await
+}
+
+/// GET /checkout - with what is known about a signed-in customer filled in.
+pub async fn checkout_view(session: Session) -> ApiResult<Response> {
+    let mut form = json!({});
+    if let Some(token) = session.get::<String>(CUSTOMER_KEY).await.ok().flatten() {
+        let mut headers = HeaderMap::new();
+        if let Ok(value) = format!("Bearer {token}").parse() {
+            headers.insert(header::AUTHORIZATION, value);
+        }
+        if let Ok(Json(me)) = crate::controllers::customer_controller::me(headers).await {
+            form = json!({ "email": me["email"], "firstname": me["firstname"], "lastname": me["lastname"] });
+        }
+    }
+    checkout_page(&session, String::new(), form).await
+}
+
+#[derive(Deserialize)]
+pub struct Newsletter {
+    email: String,
+}
+
+/// POST /newsletter
+pub async fn newsletter(session: Session, Form(f): Form<Newsletter>) -> ApiResult<Response> {
+    let body = serde_json::from_value(json!({ "email": f.email })).map_err(|_| ApiError::bad_request("Please enter a valid email address."))?;
+    let error = match crate::controllers::engagement_controller::subscribe(Json(body)).await {
+        Ok(_) => String::new(),
+        Err(error) => error.1,
+    };
+    theme::page(&session, "subscribed", json!({ "error": error })).await
 }
 
 /// Back to the cart, or the cart page with the reason it did not work.
@@ -241,17 +433,20 @@ pub async fn coupon(session: Session, Form(f): Form<CouponForm>) -> ApiResult<Re
     cart_result(&session, cart::apply_coupon(Path((id, code.to_string()))).await).await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct CheckoutForm {
     // Without a choice the first enabled method is used.
     shipping: Option<String>,
     payment: Option<String>,
     po_number: Option<String>,
+    /// The ids of the agreements that were shown and accepted.
+    agree: Option<String>,
     email: String,
     firstname: String,
     lastname: String,
     street: String,
     city: String,
+    #[serde(default)]
     postcode: String,
     country_id: String,
     telephone: String,
@@ -259,6 +454,7 @@ pub struct CheckoutForm {
 
 pub async fn checkout(session: Session, Form(f): Form<CheckoutForm>) -> ApiResult<Response> {
     let store = store::current().await?;
+    let typed = serde_json::to_value(&f).unwrap_or_default();
     let Some(cart_id) = current_cart(&session).await else {
         return Ok(Redirect::to("/cart").into_response());
     };
@@ -267,12 +463,11 @@ pub async fn checkout(session: Session, Form(f): Form<CheckoutForm>) -> ApiResul
         Some(code) => carriers.iter().find(|c| c.0 == code),
         None => carriers.first(),
     };
-    let Some((carrier, method, ..)) = carrier else {
-        return cart_page(&session, "The requested shipping method is not available.".into()).await;
-    };
+    // Whether one is needed is for the cart to say: a virtual one is not shipped.
+    let (carrier, method) = carrier.map(|c| (c.0, c.1)).unwrap_or_default();
     let shipping = serde_json::from_value(json!({ "addressInformation": {
         "shipping_address": {
-            "email": f.email, "firstname": f.firstname, "lastname": f.lastname,
+            "email": f.email.as_str(), "firstname": f.firstname, "lastname": f.lastname,
             "street": [f.street], "city": f.city, "postcode": f.postcode,
             "country_id": f.country_id, "telephone": f.telephone,
         },
@@ -280,16 +475,20 @@ pub async fn checkout(session: Session, Form(f): Form<CheckoutForm>) -> ApiResul
     }}))
     .map_err(|_| ApiError::bad_request("Invalid address."))?;
     if let Err(error) = cart::shipping_information(Path(cart_id.clone()), Json(shipping)).await {
-        return cart_page(&session, error.1).await;
+        return checkout_page(&session, error.1, typed).await;
     }
+    let agreed: Vec<i64> = f.agree.iter().flat_map(|ids| ids.split(',')).filter_map(|id| id.parse().ok()).collect();
     let payment = f.payment.or_else(|| methods::payments(&store).first().map(|p| p.0.to_string()));
-    let payment = serde_json::from_value(json!({ "paymentMethod": { "method": payment, "po_number": f.po_number } }))
+    let payment = serde_json::from_value(json!({ "paymentMethod": {
+        "method": payment, "po_number": f.po_number,
+        "extension_attributes": { "agreement_ids": agreed },
+    }}))
         .map_err(|_| ApiError::bad_request("Invalid payment."))?;
     match cart::place_order(Path(cart_id), Json(payment)).await {
         Ok(Json(order_id)) => {
             let _ = session.remove::<String>(&cart_key().await?).await;
-            Ok(view!("shop.success", { order_id }).into_response())
+            theme::page(&session, "success", json!({ "order_id": order_id, "email": f.email })).await
         }
-        Err(error) => cart_page(&session, error.1).await,
+        Err(error) => checkout_page(&session, error.1, typed).await,
     }
 }

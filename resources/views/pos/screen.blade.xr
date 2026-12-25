@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Point of sale</title>
+    <link rel="stylesheet" href="/pos/assets/pos.css">
+</head>
+<body data-csrf="{{ csrf_token }}">
+    <header>
+        <strong id="title" data-t>Point of sale</strong>
+        <button id="to-sell" data-t hidden>Sell</button>
+        <button id="to-history" data-t hidden>Sales</button>
+        <button id="to-return" data-t hidden>Return</button>
+        <button id="to-drawer" data-t hidden>Drawer</button>
+        <a id="to-manage" href="/pos/manage" data-t hidden>Manage</a>
+        <button id="lang"></button>
+    </header>
+    <p id="message" role="status"></p>
+    <main>
+        <form id="start" class="card" hidden>
+            <h1 data-t>Open a register</h1>
+            <label><span data-t>Register</span> <select id="register"></select></label>
+            <label id="opening-label"><span data-t>Cash in the drawer</span> <input id="opening" type="number" min="0" step="any" value="0" required></label>
+            <button class="main" data-t>Continue</button>
+        </form>
+
+        <section id="sell" hidden>
+            <div>
+                <form id="search"><label><span data-t>Scan a barcode or search (F2)</span> <input id="q" autocomplete="off"></label></form>
+                <div id="results"></div>
+                <h2 data-t>Customer</h2>
+                <p id="customer-chosen" hidden><strong id="customer-name"></strong> <button id="customer-remove" data-t>Remove</button></p>
+                <div id="customer-pick">
+                    <form id="customer-find">
+                        <label><span data-t>Phone, name or email</span> <input id="customer-q" autocomplete="off"></label>
+                        <button data-t>Find</button> <button type="button" id="customer-add" data-t>New customer</button>
+                    </form>
+                    <div id="customer-results"></div>
+                    <form id="customer-new" hidden>
+                        <label><span data-t>Name</span> <input id="new-name" required autocomplete="off"></label>
+                        <label><span data-t>Phone</span> <input id="new-phone" type="tel" autocomplete="off"></label>
+                        <label><span data-t>Email (optional)</span> <input id="new-email" type="email" autocomplete="off"></label>
+                        <button data-t>Save</button>
+                    </form>
+                </div>
+                <div id="parked" hidden>
+                    <h2 data-t>Parked sales</h2>
+                    <div id="parked-list"></div>
+                </div>
+            </div>
+            <div>
+                <table>
+                    <thead><tr><th data-t>Product</th><th data-t>Qty</th><th class="number" data-t>Price</th><th></th></tr></thead>
+                    <tbody id="lines"></tbody>
+                </table>
+
+                <form id="pay">
+                    <div class="pair" id="discount-row" hidden>
+                        <label><span data-t>Discount</span> <input id="discount" type="number" min="0" step="any"></label>
+                        <label><select id="discount-kind" aria-label="Discount type">
+                            <option value="percent" data-t>Percent</option><option value="fixed" data-t>Amount</option>
+                        </select></label>
+                    </div>
+                    <div class="pair">
+                        <label><span data-t>Coupon code</span> <input id="coupon" autocomplete="off"></label>
+                        <label><span data-t>Note on the receipt</span> <input id="note" maxlength="150" autocomplete="off"></label>
+                    </div>
+                    <table id="totals"></table>
+                    <div class="pair">
+                        <label><span data-t>Cash received</span> <input id="cash" type="number" min="0" step="any"></label>
+                        <label><button type="button" id="exact" data-t disabled>Exact cash</button></label>
+                        <label><span data-t>Card</span> <input id="card" type="number" min="0" step="any"></label>
+                        <label><span data-t>Bank transfer</span> <input id="transfer" type="number" min="0" step="any"></label>
+                    </div>
+                    <button class="main" id="charge" data-t disabled>Take payment (F9)</button>
+                </form>
+                <p><button id="park" data-t disabled>Park this sale</button></p>
+            </div>
+        </section>
+
+        <section id="history" hidden>
+            <form id="history-find" class="card">
+                <label><span data-t>Receipt number, phone or email</span> <input id="history-q" autocomplete="off"></label>
+                <button data-t>Find</button>
+            </form>
+            <div class="scroll"><table>
+                <thead><tr><th>#</th><th data-t>Time</th><th data-t>Customer</th><th class="number" data-t>Total</th><th data-t>Status</th><th></th></tr></thead>
+                <tbody id="history-rows"></tbody>
+            </table></div>
+        </section>
+
+        <section id="return" hidden>
+            <form id="find" class="card">
+                <label><span data-t>Receipt number</span> <input id="order" type="number" min="1" required></label>
+                <button data-t>Find</button>
+            </form>
+            <form id="give-back" class="card" hidden>
+                <table>
+                    <thead><tr><th data-t>Product</th><th class="number" data-t>Can be returned</th><th data-t>Return</th></tr></thead>
+                    <tbody id="returnable"></tbody>
+                </table>
+                <label><span data-t>Pay out by</span> <select id="payout">
+                    <option value="cash" data-t>Cash</option><option value="card" data-t>Card</option><option value="transfer" data-t>Bank transfer</option>
+                </select></label>
+                <label><input id="restock" type="checkbox" checked> <span data-t>Put back into stock</span></label>
+                <button class="main" data-t>Return the goods</button>
+            </form>
+        </section>
+
+        <section id="drawer" class="card" hidden>
+            <table id="report"></table>
+            <form id="move">
+                <h2 data-t>Cash in or out</h2>
+                <label><span data-t>Amount (negative takes cash out)</span> <input id="move-amount" type="number" step="any" required></label>
+                <label><span data-t>Reason</span> <input id="move-reason" required></label>
+                <button data-t>Record</button>
+            </form>
+            <form id="close">
+                <h2 data-t>Close the session</h2>
+                <label><span data-t>Counted cash</span> <input id="counted" type="number" min="0" step="any" required></label>
+                <label><span data-t>Note</span> <input id="close-note"></label>
+                <button class="main" data-t>Close the session</button>
+            </form>
+        </section>
+    </main>
+    <script type="module" src="/pos/assets/screen.js"></script>
+</body>
+</html>

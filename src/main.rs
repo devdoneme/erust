@@ -64,6 +64,28 @@ async fn main() -> Result<(), larust_core::AppError> {
         return Ok(());
     }
 
+    if command.as_deref() == Some("catalog:reindex") {
+        erust::connect_database().await?;
+        match erust::services::meili::reindex().await {
+            Ok(total) => println!("{total} products sent to Meilisearch."),
+            Err(error) => {
+                eprintln!("error: {}", error.1);
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+
+    if command.as_deref() == Some("inventory:work") {
+        erust::connect_database().await?;
+        erust::modules::validate()?;
+        if let Err(error) = erust::services::inventory_worker::run().await {
+            eprintln!("error: {}", error.1);
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     if command.as_deref() == Some("queue:work") {
         erust::connect_database().await?;
         // MailJob is the framework's own job type for Mail::queue(...) -

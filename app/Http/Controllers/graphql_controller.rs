@@ -172,9 +172,9 @@ async fn load_cart(ctx: &Context<'_>, shown: &str) -> Result<Cart> {
 
 /// Prices are what a visitor pays; a category includes its subcategories.
 const FILTERED: &str = "SELECT p.id, p.sku, p.name, p.price_cents, p.status, p.type_id, p.qty, p.final_cents \
-    FROM store_products p WHERE p.store_id = ? AND p.status = 1 AND (? IS NULL OR p.sku = ?) \
-    AND (? IS NULL OR p.id IN (SELECT product_id FROM category_product_index WHERE category_id = ?)) \
-    AND (? IS NULL OR p.final_cents >= ?) AND (? IS NULL OR p.final_cents <= ?)";
+    FROM store_products p WHERE p.store_id = $1 AND p.status = 1 AND ($2 IS NULL OR p.sku = $3) \
+    AND ($4 IS NULL OR p.id IN (SELECT product_id FROM category_product_index WHERE category_id = $5)) \
+    AND ($6 IS NULL OR p.final_cents >= $7) AND ($8 IS NULL OR p.final_cents <= $9)";
 
 #[derive(InputObject, Default)]
 #[graphql(name = "ProductAttributeFilterInput", rename_fields = "snake_case")]
@@ -303,7 +303,7 @@ impl CustomerNode {
         let size = page_size.clamp(1, 100);
         let rows: Vec<(i64, String, i64, String)> = sqlx::query_as(
             "SELECT entity_id, status, order_grand_total_cents, order_currency_code FROM sales_orders \
-             WHERE customer_id = ? ORDER BY entity_id DESC LIMIT ? OFFSET ?",
+             WHERE customer_id = $1 ORDER BY entity_id DESC LIMIT $2 OFFSET $3",
         )
         .bind(self.0["id"].as_i64().unwrap_or_default())
         .bind(size)
@@ -364,7 +364,7 @@ impl Query {
             Some(_) => return Err(Error::new("Sort by one field only.")),
         };
         // Only constants are interpolated; every value is bound.
-        let page = format!("SELECT * FROM ({FILTERED}) ORDER BY {order} LIMIT ? OFFSET ?");
+        let page = format!("SELECT * FROM ({FILTERED}) ORDER BY {order} LIMIT $10 OFFSET $11");
         let items: Vec<Product> = sqlx::query_as(sqlx::AssertSqlSafe(page))
             .bind(store.id)
             .bind(&sku).bind(&sku)
@@ -410,7 +410,7 @@ impl Query {
     async fn available_stores(&self) -> Result<Vec<StoreConfig>> {
         let website = store::current().await.map_err(api_error)?.website_id;
         let codes: Vec<(String,)> = sqlx::query_as(
-            "SELECT code FROM stores WHERE website_id = ? AND is_active = 1 ORDER BY sort_order, id",
+            "SELECT code FROM stores WHERE website_id = $1 AND is_active = 1 ORDER BY sort_order, id",
         )
         .bind(website)
         .fetch_all(pool().map_err(db_error)?)
@@ -556,6 +556,9 @@ struct PaymentMethodInput {
 struct PlaceOrderInput {
     cart_id: String,
     payment_method: PaymentMethodInput,
+    /// erust's own field: the checkout agreements the shopper accepted.
+    #[graphql(default)]
+    agreement_ids: Vec<i64>,
 }
 
 #[derive(SimpleObject)]
@@ -691,6 +694,7 @@ impl Mutation {
         let id = cart_id(ctx, &input.cart_id).await?;
         let payment = body(json!({ "paymentMethod": {
             "method": input.payment_method.code, "po_number": input.payment_method.purchase_order_number,
+            "extension_attributes": { "agreement_ids": input.agreement_ids },
         }}))?;
         let Json(order) = cart::place_order(Path(id), payment).await.map_err(api_error)?;
         Ok(PlaceOrderOutput { order: PlacedOrder { order_number: order.to_string() } })

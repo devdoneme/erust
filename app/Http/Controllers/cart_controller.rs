@@ -4,6 +4,7 @@ use larust_support::orm::{pool, sqlx};
 use larust_support::serde_json::{self, json, Value};
 use serde::{Deserialize, Serialize};
 
+use crate::controllers::content_controller::check_agreements;
 use crate::models::product::money;
 use crate::services::checkout::{self, Line};
 use crate::services::store::{self, Store};
@@ -14,14 +15,14 @@ use crate::services::{methods, price_rules, ApiError, ApiResult};
 pub(crate) async fn ensure_active(cart_id: &str) -> ApiResult<()> {
     let store = store::current().await?;
     let (store_id,): (i64,) =
-        sqlx::query_as("SELECT store_id FROM quotes WHERE id = ? AND is_active = 1 AND website_id = ?")
+        sqlx::query_as("SELECT store_id FROM quotes WHERE id = $1 AND is_active = 1 AND website_id = $2")
             .bind(cart_id)
             .bind(store.website_id)
             .fetch_optional(pool()?)
             .await?
             .ok_or_else(|| ApiError::not_found("No such active cart."))?;
     if store_id != store.id {
-        sqlx::query("UPDATE quotes SET store_id = ? WHERE id = ? AND is_active = 1")
+        sqlx::query("UPDATE quotes SET store_id = $1 WHERE id = $2 AND is_active = 1")
             .bind(store.id)
             .bind(cart_id)
             .execute(pool()?)
@@ -47,6 +48,7 @@ fn item_json(cart_id: &str, line: &Line, store: &Store) -> Value {
         "qty": line.qty,
         "price": money(store.convert(line.price_cents)),
         "base_price": money(line.price_cents),
+        "product_type": line.type_id,
         "quote_id": cart_id,
     })
 }
@@ -55,7 +57,7 @@ fn item_json(cart_id: &str, line: &Line, store: &Store) -> Value {
 pub async fn create() -> ApiResult<Json<String>> {
     let store = shop().await?;
     let (id,): (String,) = sqlx::query_as(
-        "INSERT INTO quotes (id, store_id, website_id) VALUES (lower(hex(randomblob(16))), ?, ?) RETURNING id",
+        "INSERT INTO quotes (id, store_id, website_id) VALUES (random_hex(16), $1, $2) RETURNING id",
     )
     .bind(store.id)
     .bind(store.website_id)
@@ -108,7 +110,7 @@ async fn variant(parent: &str, options: &[ChosenOption]) -> ApiResult<String> {
          JOIN product_relations r ON r.parent_id = p.id \
          JOIN store_products c ON c.id = r.child_id AND c.store_id = p.store_id \
          LEFT JOIN product_attributes a ON a.product_id = c.id \
-         WHERE p.store_id = ? AND p.sku = ? AND p.type_id = 'configurable' AND p.status = 1 AND c.status = 1",
+         WHERE p.store_id = $1 AND p.sku = $2 AND p.type_id = 'configurable' AND p.status = 1 AND c.status = 1",
     )
     .bind(store::current().await?.id)
     .bind(parent)
@@ -157,20 +159,21 @@ pub async fn add_item(
         .sum();
     checkout::check_line(&sku, in_cart + qty)?;
 
+    checkout::unhold(&cart_id).await?;
     // One statement, so the stock check also covers what is already in the cart.
     let added = sqlx::query(
         "INSERT INTO quote_items (quote_id, product_id, qty) \
-         SELECT q.id, p.id, ? FROM store_products p JOIN quotes q ON q.id = ? AND q.is_active = 1 \
+         SELECT q.id, p.id, $1 FROM store_products p JOIN quotes q ON q.id = $2 AND q.is_active = 1 \
              AND q.store_id = p.store_id \
-         CROSS JOIN (SELECT ? + COALESCE((SELECT i.qty FROM quote_items i \
-             JOIN products x ON x.id = i.product_id WHERE i.quote_id = ? AND x.sku = ?), 0) AS total) w \
-         WHERE p.sku = ? AND p.status = 1 AND ( \
-             (p.type_id = 'simple' AND p.qty >= w.total) \
+         CROSS JOIN (SELECT $3 + COALESCE((SELECT i.qty FROM quote_items i \
+             JOIN products x ON x.id = i.product_id WHERE i.quote_id = $4 AND x.sku = $5), 0) AS total) w \
+         WHERE p.sku = $6 AND p.status = 1 AND ( \
+             (p.type_id IN ('simple', 'virtual', 'downloadable') AND p.qty >= w.total) \
              OR (p.type_id = 'bundle' \
                  AND EXISTS (SELECT 1 FROM bundle_components b WHERE b.bundle_id = p.id) \
                  AND NOT EXISTS (SELECT 1 FROM bundle_components b JOIN products c ON c.id = b.child_id \
-                     WHERE b.bundle_id = p.id AND (c.status <> 1 OR c.qty < b.qty * w.total)))) \
-         ON CONFLICT (quote_id, product_id) DO UPDATE SET qty = qty + excluded.qty",
+                     WHERE b.bundle_id = p.id AND (c.status <> 1 OR online_qty(c.id) < b.qty * w.total)))) \
+         ON CONFLICT (quote_id, product_id) DO UPDATE SET qty = quote_items.qty + excluded.qty",
     )
     .bind(qty)
     .bind(&cart_id)
@@ -219,16 +222,17 @@ pub async fn update_item(
     let lines = checkout::lines(&cart_id).await?;
     let line = lines.iter().find(|l| l.item_id == item_id).ok_or_else(missing)?;
     checkout::check_line(&line.sku, qty)?;
+    checkout::unhold(&cart_id).await?;
     let updated = sqlx::query(
-        "UPDATE quote_items SET qty = ? WHERE item_id = ? AND quote_id = ? \
+        "UPDATE quote_items SET qty = $1 WHERE item_id = $2 AND quote_id = $3 \
          AND EXISTS (SELECT 1 FROM quotes q WHERE q.id = quote_id AND q.is_active = 1) \
          AND EXISTS (SELECT 1 FROM store_products p WHERE p.id = product_id AND p.status = 1 \
              AND p.store_id = (SELECT q.store_id FROM quotes q WHERE q.id = quote_id) AND ( \
-             (p.type_id = 'simple' AND p.qty >= ?) \
+             (p.type_id IN ('simple', 'virtual', 'downloadable') AND p.qty >= $4) \
              OR (p.type_id = 'bundle' \
                  AND EXISTS (SELECT 1 FROM bundle_components b WHERE b.bundle_id = p.id) \
                  AND NOT EXISTS (SELECT 1 FROM bundle_components b JOIN products c ON c.id = b.child_id \
-                     WHERE b.bundle_id = p.id AND (c.status <> 1 OR c.qty < b.qty * ?)))))",
+                     WHERE b.bundle_id = p.id AND (c.status <> 1 OR online_qty(c.id) < b.qty * $5)))))",
     )
     .bind(qty)
     .bind(item_id)
@@ -250,7 +254,7 @@ pub async fn update_item(
 pub async fn remove_item(Path((cart_id, item_id)): Path<(String, i64)>) -> ApiResult<Json<bool>> {
     ensure_active(&cart_id).await?;
     let removed = sqlx::query(
-        "DELETE FROM quote_items WHERE item_id = ? AND quote_id = ? \
+        "DELETE FROM quote_items WHERE item_id = $1 AND quote_id = $2 \
          AND EXISTS (SELECT 1 FROM quotes q WHERE q.id = quote_id AND q.is_active = 1)",
     )
     .bind(item_id)
@@ -339,7 +343,7 @@ async fn set_coupon(cart_id: &str, code: Option<&str>) -> ApiResult<Json<bool>> 
     ensure_active(cart_id).await?;
     let store = store::current().await?;
     let mut tx = pool()?.begin().await?;
-    let updated = sqlx::query("UPDATE quotes SET coupon_code = ? WHERE id = ? AND is_active = 1")
+    let updated = sqlx::query("UPDATE quotes SET coupon_code = $1 WHERE id = $2 AND is_active = 1")
         .bind(code)
         .bind(cart_id)
         .execute(&mut *tx)
@@ -375,7 +379,10 @@ pub struct ShippingInformation {
 #[derive(Deserialize)]
 struct AddressInformation {
     shipping_address: Address,
+    // Not needed when the cart has nothing to ship.
+    #[serde(default)]
     shipping_carrier_code: String,
+    #[serde(default)]
     shipping_method_code: String,
 }
 
@@ -398,7 +405,11 @@ pub async fn shipping_information(
     let info = body.address_information;
     let method = format!("{}_{}", info.shipping_carrier_code, info.shipping_method_code);
     let a = &info.shipping_address;
-    let required = [&a.firstname, &a.lastname, &a.city, &a.postcode, &a.country_id, &a.telephone];
+    // Magento's `general/country/optional_zip_countries`, and Vietnam, where
+    // hardly anyone knows theirs.
+    const NO_POSTCODE: [&str; 6] = ["HK", "IE", "MO", "PA", "GB", "VN"];
+    let postcode = if NO_POSTCODE.contains(&a.country_id.as_str()) { &a.city } else { &a.postcode };
+    let required = [&a.firstname, &a.lastname, &a.city, postcode, &a.country_id, &a.telephone];
     if !a.email.contains('@')
         || required.iter().any(|v| v.trim().is_empty())
         || a.street.iter().all(|v| v.trim().is_empty())
@@ -410,11 +421,13 @@ pub async fn shipping_information(
         .map_err(|_| ApiError::bad_request("The shipping address is invalid."))?;
     let to = (a.country_id.clone(), a.postcode.clone());
     ensure_active(&cart_id).await?;
-    if !checkout::estimate(&cart_id, Some(to)).await?.iter().any(|r| r.code() == method) {
+    let virtual_cart = checkout::is_virtual(&checkout::lines(&cart_id).await?);
+    let method = if virtual_cart { String::new() } else { method };
+    if !virtual_cart && !checkout::estimate(&cart_id, Some(to)).await?.iter().any(|r| r.code() == method) {
         return Err(ApiError::bad_request("The requested shipping method is not available."));
     }
     let updated = sqlx::query(
-        "UPDATE quotes SET email = ?, shipping_address = ?, shipping_method = ? WHERE id = ? AND is_active = 1",
+        "UPDATE quotes SET email = $1, shipping_address = $2, shipping_method = $3 WHERE id = $4 AND is_active = 1",
     )
     .bind(&a.email)
     .bind(address)
@@ -425,6 +438,7 @@ pub async fn shipping_information(
     if updated.rows_affected() == 0 {
         return Err(ApiError::not_found("No such active cart."));
     }
+    checkout::hold(&cart_id).await?;
 
     Ok(Json(json!({
         "payment_methods": payment_json(&cart_id).await?,
@@ -442,6 +456,14 @@ pub struct PlaceOrder {
 struct PaymentMethod {
     method: String,
     po_number: Option<String>,
+    #[serde(default)]
+    extension_attributes: PaymentExtension,
+}
+
+#[derive(Default, Deserialize)]
+struct PaymentExtension {
+    #[serde(default)]
+    agreement_ids: Vec<i64>,
 }
 
 /// PUT /V1/guest-carts/{cartId}/order - returns the new order id.
@@ -450,6 +472,7 @@ pub async fn place_order(
     Json(body): Json<PlaceOrder>,
 ) -> ApiResult<Json<i64>> {
     ensure_active(&cart_id).await?;
-    let PaymentMethod { method, po_number } = body.payment_method;
+    let PaymentMethod { method, po_number, extension_attributes } = body.payment_method;
+    check_agreements(&extension_attributes.agreement_ids).await?;
     Ok(Json(checkout::place_order(&cart_id, &checkout::Payment { method, po_number }).await?))
 }

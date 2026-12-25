@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::middleware::admin::authorize;
 use crate::models::product::money;
 use crate::services::fulfilment::{self, ItemQty};
+use crate::services::sales_mail::{self, Kind};
 use crate::services::{currency, ApiError, ApiResult};
 
 #[derive(sqlx::FromRow)]
@@ -41,7 +42,7 @@ struct Order {
 pub async fn show(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
     authorize(&headers, "Magento_Sales::actions_view").await?;
     let order: Order = sqlx::query_as(
-        "SELECT * FROM sales_orders WHERE entity_id = ?",
+        "SELECT * FROM sales_orders WHERE entity_id = $1",
     )
     .bind(id)
     .fetch_optional(pool()?)
@@ -51,7 +52,7 @@ pub async fn show(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<Val
     let items: Vec<(i64, String, String, i64, i64, i64, i64, i64, i64, i64)> = sqlx::query_as(
         "SELECT item_id, sku, name, order_price_cents, price_cents, qty_ordered, qty_invoiced, qty_shipped, \
          qty_refunded, qty_canceled FROM sales_order_items \
-         WHERE order_id = ? ORDER BY item_id",
+         WHERE order_id = $1 ORDER BY item_id",
     )
     .bind(id)
     .fetch_all(pool()?)
@@ -98,13 +99,20 @@ fn parse<T: DeserializeOwned + Default>(body: &Bytes) -> ApiResult<T> {
 struct InvoiceBody {
     #[serde(default)]
     items: Vec<ItemQty>,
+    /// Mail the customer.
+    #[serde(default)]
+    notify: bool,
 }
 
 /// POST /V1/order/{id}/invoice - all or the listed items; returns the invoice id.
 pub async fn invoice(headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> ApiResult<Json<i64>> {
     authorize(&headers, "Magento_Sales::invoice").await?;
     let body: InvoiceBody = parse(&body)?;
-    Ok(Json(fulfilment::invoice(id, &body.items).await?))
+    let document = fulfilment::invoice(id, &body.items).await?;
+    if body.notify {
+        sales_mail::notify(Kind::Invoice, document).await;
+    }
+    Ok(Json(document))
 }
 
 #[derive(Default, Deserialize)]
@@ -113,6 +121,8 @@ struct ShipBody {
     items: Vec<ItemQty>,
     #[serde(default)]
     tracks: Vec<Track>,
+    #[serde(default)]
+    notify: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -126,7 +136,11 @@ struct Track {
 pub async fn ship(headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> ApiResult<Json<i64>> {
     authorize(&headers, "Magento_Sales::ship").await?;
     let body: ShipBody = parse(&body)?;
-    Ok(Json(fulfilment::ship(id, &body.items, &json!(body.tracks)).await?))
+    let document = fulfilment::ship(id, &body.items, &json!(body.tracks)).await?;
+    if body.notify {
+        sales_mail::notify(Kind::Shipment, document).await;
+    }
+    Ok(Json(document))
 }
 
 /// POST /V1/orders/{id}/cancel - only untouched orders; returns the stock.
@@ -142,12 +156,13 @@ struct RefundBody {
     items: Vec<ItemQty>,
     #[serde(default)]
     arguments: RefundArguments,
+    #[serde(default)]
+    notify: bool,
 }
 
 #[derive(Default, Deserialize)]
 struct RefundArguments {
     shipping_amount: Option<f64>,
-    // Not supported: refuse them rather than refund a different amount.
     adjustment_positive: Option<f64>,
     adjustment_negative: Option<f64>,
     #[serde(default)]
@@ -164,16 +179,21 @@ struct RefundExtension {
 /// credit memo id.
 pub async fn refund(headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> ApiResult<Json<i64>> {
     authorize(&headers, "Magento_Sales::creditmemo").await?;
-    let RefundBody { items, arguments } = parse(&body)?;
-    if [arguments.adjustment_positive, arguments.adjustment_negative].iter().flatten().any(|v| *v != 0.0) {
-        return Err(ApiError::bad_request("Refund adjustments are not supported."));
-    }
+    let RefundBody { items, arguments, notify } = parse(&body)?;
+    let cents = |v: f64| (v * 100.0).round() as i64;
     let request = fulfilment::Refund {
         items,
-        shipping_cents: arguments.shipping_amount.map(|v| (v * 100.0).round() as i64),
+        shipping_cents: arguments.shipping_amount.map(cents),
         return_to_stock: arguments.extension_attributes.return_to_stock_items,
+        adjustment_positive: arguments.adjustment_positive.map_or(0, cents),
+        adjustment_negative: arguments.adjustment_negative.map_or(0, cents),
+        stock_location: None,
     };
-    Ok(Json(fulfilment::refund(id, &request).await?))
+    let document = fulfilment::refund(id, &request).await?;
+    if notify {
+        sales_mail::notify(Kind::Creditmemo, document).await;
+    }
+    Ok(Json(document))
 }
 
 pub async fn show_invoice(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
@@ -189,4 +209,20 @@ pub async fn show_creditmemo(headers: HeaderMap, Path(id): Path<i64>) -> ApiResu
 pub async fn show_shipment(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
     authorize(&headers, "Magento_Sales::shipment").await?;
     Ok(Json(fulfilment::shipment(id).await?))
+}
+
+/// POST /V1/invoices/{id}/emails - `false` when the store has these mails off.
+pub async fn mail_invoice(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
+    authorize(&headers, "Magento_Sales::emails").await?;
+    Ok(Json(sales_mail::send(Kind::Invoice, id).await?))
+}
+
+pub async fn mail_shipment(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
+    authorize(&headers, "Magento_Sales::emails").await?;
+    Ok(Json(sales_mail::send(Kind::Shipment, id).await?))
+}
+
+pub async fn mail_creditmemo(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
+    authorize(&headers, "Magento_Sales::emails").await?;
+    Ok(Json(sales_mail::send(Kind::Creditmemo, id).await?))
 }

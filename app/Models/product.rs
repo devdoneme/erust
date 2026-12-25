@@ -16,6 +16,13 @@ pub struct Product {
     pub final_cents: i64,
 }
 
+pub const TYPES: [&str; 6] = ["simple", "configurable", "bundle", "grouped", "virtual", "downloadable"];
+
+/// Never shipped.
+pub fn is_virtual(type_id: &str) -> bool {
+    type_id == "virtual" || type_id == "downloadable"
+}
+
 /// Money is stored as integer cents and only becomes a decimal in JSON.
 pub fn money(cents: i64) -> f64 {
     cents as f64 / 100.0

@@ -2,6 +2,11 @@
 //! them; `MAIL_DRIVER=log` prints them). A mail failure never fails the request.
 use larust_support::mail::{mail, Mailable};
 
+/// For HTML and XML text and attributes.
+pub fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
 /// Bodies only ever contain numbers, currency symbols and our own tokens, so nothing to escape.
 pub struct OrderConfirmation {
     pub order_id: i64,
@@ -37,7 +42,40 @@ impl Mailable for PasswordReset {
     }
 }
 
+/// A product alert or recommendation. The name is a shop's own text, so escaped.
+pub struct ProductNotice {
+    pub subject: &'static str,
+    pub name: String,
+    /// With its currency symbol.
+    pub price: String,
+}
+
+impl Mailable for ProductNotice {
+    fn subject(&self) -> String {
+        self.subject.into()
+    }
+
+    fn html_body(&self) -> String {
+        format!("<p>{}</p><p>{}</p>", escape(&self.name), self.price)
+    }
+}
+
+/// The address of a customer who only gave a phone number. `.invalid` can
+/// never be a real domain (RFC 2606).
+pub fn placeholder(telephone: &str) -> String {
+    format!("{telephone}{PLACEHOLDER}")
+}
+
+pub fn is_placeholder(email: &str) -> bool {
+    email.to_ascii_lowercase().ends_with(PLACEHOLDER)
+}
+
+const PLACEHOLDER: &str = "@pos.invalid";
+
 pub async fn send<M: Mailable>(to: &str, message: M) {
+    if is_placeholder(to) {
+        return;
+    }
     if let Err(error) = mail().to(to).queue(message).await {
         eprintln!("mail not queued: {error}");
     }

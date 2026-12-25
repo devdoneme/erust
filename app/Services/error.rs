@@ -31,6 +31,9 @@ impl ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(error: sqlx::Error) -> Self {
+        if error.as_database_error().is_some_and(|e| e.is_unique_violation()) {
+            return Self::bad_request("A record with the same unique value already exists.");
+        }
         Self::internal(error)
     }
 }

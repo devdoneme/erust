@@ -1,0 +1,62 @@
+{# Products with filters. Works without scripts: the button sends the form. #}
+<div class="gap-8 {{ 'lg:grid lg:grid-cols-[14rem_1fr]' if filters or products or filtered }}" x-data="{ open: false }">
+    {% if filters or products or filtered %}
+    <form method="get" action="{{ path }}" id="filters" @change="$el.requestSubmit()" @submit="tidy($el)" class="filters mb-6 space-y-6 lg:block" :class="{ 'is-open': open }">
+        {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+        {% for filter in filters %}
+            <fieldset>
+                <legend class="mb-2 font-semibold">{{ filter.label }}</legend>
+                <div class="max-h-56 space-y-1 overflow-y-auto">
+                    {% for v in filter["values"] %}
+                        <label class="flex items-center gap-2 py-1 text-sm">
+                            <input type="checkbox" name="a_{{ filter.name }}" value="{{ v.value }}" {{ 'checked' if v.checked }} class="size-4 accent-brand">
+                            {{ t("value." ~ v.value) if v.value in ["true", "false"] else v.value }}
+                        </label>
+                    {% endfor %}
+                </div>
+            </fieldset>
+        {% endfor %}
+        <fieldset>
+            <legend class="mb-2 font-semibold">{{ t("list.price", currency=shop.currency) }}</legend>
+            <div class="flex items-center gap-2">
+                <input type="number" name="min" value="{{ min }}" min="0" step="any" inputmode="decimal" placeholder="{{ t('list.min') }}" aria-label="{{ t('list.min') }}" class="field w-full min-w-0">
+                <span aria-hidden="true">–</span>
+                <input type="number" name="max" value="{{ max }}" min="0" step="any" inputmode="decimal" placeholder="{{ t('list.max') }}" aria-label="{{ t('list.max') }}" class="field w-full min-w-0">
+            </div>
+        </fieldset>
+        <noscript><button class="button">{{ t("list.apply") }}</button></noscript>
+        {% if filtered %}<a href="{{ clear_url }}" class="link text-sm">{{ t("list.clear") }}</a>{% endif %}
+    </form>
+    {% endif %}
+    <div>
+        <div class="mb-5 flex flex-wrap items-center justify-between gap-3 text-sm">
+            <p class="text-ink/70">{{ t("list.total", count=(total ~ "+") if more else total) }}</p>
+            {% if filters or products or filtered %}
+            <div class="flex items-center gap-2">
+                <button type="button" class="chip needs-script lg:hidden" @click="open = !open" :aria-expanded="open" aria-controls="filters">{{ t("list.filter") }}</button>
+                <select name="sort" form="filters" aria-label="{{ t('list.sort') }}" class="field" @change="document.getElementById('filters').requestSubmit()">
+                    {% for value in ["", "price_asc", "price_desc", "name"] %}
+                        <option value="{{ value }}" {{ 'selected' if value == sort }}>{{ t("list.sort_" ~ (value or "new")) }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% endif %}
+        </div>
+        {% if products %}
+            <div class="product-grid is-beside">
+                {% for product in products %}{% include "partials/card.html" %}{% endfor %}
+            </div>
+        {% else %}
+            <p class="py-10">{{ t("list.none") }} {% if filtered %}<a href="{{ clear_url }}" class="link">{{ t("list.clear") }}</a>{% endif %}</p>
+        {% endif %}
+        {% if pagination.count > 1 %}
+            <nav class="mt-10 flex justify-center gap-2 text-sm" aria-label="{{ t('list.pages') }}">
+                {% if pagination.previous %}<a href="{{ pagination.previous }}" rel="prev" class="chip">{{ t("list.previous") }}</a>{% endif %}
+                {% for p in pagination.pages %}
+                    <a href="{{ p.url }}" class="chip {{ 'is-chosen' if p.current }}" {{ 'aria-current="page"'|safe if p.current }}>{{ p.number }}</a>
+                {% endfor %}
+                {% if pagination.next %}<a href="{{ pagination.next }}" rel="next" class="chip">{{ t("list.next") }}</a>{% endif %}
+            </nav>
+        {% endif %}
+    </div>
+</div>

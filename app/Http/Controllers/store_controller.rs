@@ -8,7 +8,6 @@ use larust_http::axum::{Form, Json};
 use larust_http::session::Session;
 use larust_support::orm::{pool, sqlx};
 use larust_support::serde_json::{json, Value};
-use larust_support::view;
 use serde::Deserialize;
 
 use crate::middleware::admin::authorize;
@@ -119,7 +118,7 @@ pub async fn create_website(headers: HeaderMap, Json(body): Json<SaveWebsite>) -
     let NewWebsite { code, name, sort_order } = body.website;
     check_code(&code)?;
     let (id,): (i64,) = sqlx::query_as(
-        "INSERT INTO websites (code, name, sort_order) VALUES (?, ?, ?) \
+        "INSERT INTO websites (code, name, sort_order) VALUES ($1, $2, $3) \
          ON CONFLICT (code) DO NOTHING RETURNING id",
     )
     .bind(&code)
@@ -135,7 +134,7 @@ pub async fn create_website(headers: HeaderMap, Json(body): Json<SaveWebsite>) -
 
 async fn check_root(id: i64) -> ApiResult<()> {
     let found: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM categories WHERE id = ?").bind(id).fetch_optional(pool()?).await?;
+        sqlx::query_as("SELECT id FROM categories WHERE id = $1").bind(id).fetch_optional(pool()?).await?;
     found.map(|_| ()).ok_or_else(|| ApiError::bad_request("The root category does not exist."))
 }
 
@@ -159,7 +158,7 @@ pub async fn create_group(headers: HeaderMap, Json(body): Json<SaveGroup>) -> Ap
     check_code(&g.code)?;
     check_root(g.root_category_id).await?;
     let mut tx = pool()?.begin().await?;
-    let known: Option<(i64,)> = sqlx::query_as("SELECT id FROM websites WHERE id = ? AND id > 0")
+    let known: Option<(i64,)> = sqlx::query_as("SELECT id FROM websites WHERE id = $1 AND id > 0")
         .bind(g.website_id)
         .fetch_optional(&mut *tx)
         .await?;
@@ -167,7 +166,7 @@ pub async fn create_group(headers: HeaderMap, Json(body): Json<SaveGroup>) -> Ap
         return Err(ApiError::bad_request("No such website."));
     }
     let (id,): (i64,) = sqlx::query_as(
-        "INSERT INTO store_groups (website_id, code, name, root_category_id) VALUES (?, ?, ?, ?) \
+        "INSERT INTO store_groups (website_id, code, name, root_category_id) VALUES ($1, $2, $3, $4) \
          ON CONFLICT (code) DO NOTHING RETURNING id",
     )
     .bind(g.website_id)
@@ -177,7 +176,7 @@ pub async fn create_group(headers: HeaderMap, Json(body): Json<SaveGroup>) -> Ap
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(taken)?;
-    sqlx::query("UPDATE websites SET default_group_id = ? WHERE id = ? AND default_group_id = 0")
+    sqlx::query("UPDATE websites SET default_group_id = $1 WHERE id = $2 AND default_group_id = 0")
         .bind(id)
         .bind(g.website_id)
         .execute(&mut *tx)
@@ -214,7 +213,7 @@ pub async fn update_group(
     }
     if let Some(store) = g.default_store_id {
         let own: Option<(i64,)> =
-            sqlx::query_as("SELECT id FROM stores WHERE id = ? AND group_id = ? AND is_active = 1")
+            sqlx::query_as("SELECT id FROM stores WHERE id = $1 AND group_id = $2 AND is_active = 1")
                 .bind(store)
                 .bind(id)
                 .fetch_optional(pool()?)
@@ -222,8 +221,8 @@ pub async fn update_group(
         own.ok_or_else(|| ApiError::bad_request("The default store view must be an active one of this group."))?;
     }
     let done = sqlx::query(
-        "UPDATE store_groups SET name = COALESCE(?, name), root_category_id = COALESCE(?, root_category_id), \
-         default_store_id = COALESCE(?, default_store_id) WHERE id = ? AND id > 0",
+        "UPDATE store_groups SET name = COALESCE($1, name), root_category_id = COALESCE($2, root_category_id), \
+         default_store_id = COALESCE($3, default_store_id) WHERE id = $4 AND id > 0",
     )
     .bind(g.name.as_deref().map(str::trim))
     .bind(g.root_category_id)
@@ -257,13 +256,13 @@ pub async fn create_view(headers: HeaderMap, Json(body): Json<SaveView>) -> ApiR
     let v = body.store;
     check_code(&v.code)?;
     let mut tx = pool()?.begin().await?;
-    let (website,): (i64,) = sqlx::query_as("SELECT website_id FROM store_groups WHERE id = ? AND id > 0")
+    let (website,): (i64,) = sqlx::query_as("SELECT website_id FROM store_groups WHERE id = $1 AND id > 0")
         .bind(v.group_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| ApiError::bad_request("No such store group."))?;
     let (id,): (i64,) = sqlx::query_as(
-        "INSERT INTO stores (code, website_id, group_id, name, sort_order) VALUES (?, ?, ?, ?, ?) \
+        "INSERT INTO stores (code, website_id, group_id, name, sort_order) VALUES ($1, $2, $3, $4, $5) \
          ON CONFLICT (code) DO NOTHING RETURNING id",
     )
     .bind(&v.code)
@@ -274,7 +273,7 @@ pub async fn create_view(headers: HeaderMap, Json(body): Json<SaveView>) -> ApiR
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(taken)?;
-    sqlx::query("UPDATE store_groups SET default_store_id = ? WHERE id = ? AND default_store_id = 0")
+    sqlx::query("UPDATE store_groups SET default_store_id = $1 WHERE id = $2 AND default_store_id = 0")
         .bind(id)
         .bind(v.group_id)
         .execute(&mut *tx)
@@ -309,9 +308,9 @@ pub async fn update_view(
     }
     // One statement, so the default store of a group cannot be switched off.
     let done = sqlx::query(
-        "UPDATE stores SET name = COALESCE(?, name), sort_order = COALESCE(?, sort_order), \
-         is_active = COALESCE(?, is_active) WHERE id = ? AND id > 0 \
-         AND (COALESCE(?, 1) = 1 OR id NOT IN (SELECT default_store_id FROM store_groups))",
+        "UPDATE stores SET name = COALESCE($1, name), sort_order = COALESCE($2, sort_order), \
+         is_active = COALESCE($3, is_active) WHERE id = $4 AND id > 0 \
+         AND (COALESCE($5, 1) = 1 OR id NOT IN (SELECT default_store_id FROM store_groups))",
     )
     .bind(v.name.as_deref().map(str::trim))
     .bind(v.sort_order)
@@ -355,7 +354,10 @@ const GLOBAL_ONLY: [&str; 2] = ["currency/options/base", "catalog/price/scope"];
 fn valid_setting(path: &str, value: &str) -> bool {
     let amount = || value.parse::<f64>().is_ok_and(|v| (0.0..=1_000_000_000.0).contains(&v));
     match path {
-        "catalog/price/scope" => value == "0" || value == "1",
+        "catalog/price/scope" | "checkout/options/enable_agreements" | "sendfriend/email/enabled"
+        | "sales_email/invoice/enabled" | "sales_email/shipment/enabled" | "sales_email/creditmemo/enabled" => {
+            value == "0" || value == "1"
+        }
         "currency/options/base" | "currency/options/default" => currency::is_code(value),
         "currency/options/allow" => value.split(',').all(|c| currency::is_code(c.trim())),
         "general/locale/code" => {
@@ -364,6 +366,7 @@ fn valid_setting(path: &str, value: &str) -> bool {
                 && value[..2].bytes().all(|b| b.is_ascii_lowercase())
                 && value[3..].bytes().all(|b| b.is_ascii_uppercase())
         }
+        "design/theme/name" => crate::services::theme::exists(value),
         "general/store_information/name" => !value.trim().is_empty(),
         "web/unsecure/base_url" => {
             (value.starts_with("http://") || value.starts_with("https://"))
@@ -384,8 +387,8 @@ pub async fn save_setting(headers: HeaderMap, Json(s): Json<Setting>) -> ApiResu
     authorize(&headers, CONFIG).await?;
     let known = match s.scope.as_str() {
         "default" => s.scope_id == 0,
-        "websites" => exists("SELECT id FROM websites WHERE id = ? AND id > 0", s.scope_id).await?,
-        "stores" => exists("SELECT id FROM stores WHERE id = ? AND id > 0", s.scope_id).await?,
+        "websites" => exists("SELECT id FROM websites WHERE id = $1 AND id > 0", s.scope_id).await?,
+        "stores" => exists("SELECT id FROM stores WHERE id = $1 AND id > 0", s.scope_id).await?,
         _ => false,
     };
     if !known {
@@ -396,7 +399,7 @@ pub async fn save_setting(headers: HeaderMap, Json(s): Json<Setting>) -> ApiResu
     }
     match &s.value {
         None => {
-            sqlx::query("DELETE FROM core_config_data WHERE scope = ? AND scope_id = ? AND path = ?")
+            sqlx::query("DELETE FROM core_config_data WHERE scope = $1 AND scope_id = $2 AND path = $3")
                 .bind(&s.scope)
                 .bind(s.scope_id)
                 .bind(&s.path)
@@ -410,7 +413,7 @@ pub async fn save_setting(headers: HeaderMap, Json(s): Json<Setting>) -> ApiResu
             if s.path == "currency/options/default" {
                 let base = store::current().await?.base.clone();
                 let (rates,): (i64,) = sqlx::query_as(
-                    "SELECT COUNT(*) FROM directory_currency_rate WHERE currency_from = ? AND currency_to = ?",
+                    "SELECT COUNT(*) FROM directory_currency_rate WHERE currency_from = $1 AND currency_to = $2",
                 )
                 .bind(&base)
                 .bind(value)
@@ -421,7 +424,7 @@ pub async fn save_setting(headers: HeaderMap, Json(s): Json<Setting>) -> ApiResu
                 }
             }
             sqlx::query(
-                "INSERT INTO core_config_data (scope, scope_id, path, value) VALUES (?, ?, ?, ?) \
+                "INSERT INTO core_config_data (scope, scope_id, path, value) VALUES ($1, $2, $3, $4) \
                  ON CONFLICT (scope, scope_id, path) DO UPDATE SET value = excluded.value",
             )
             .bind(&s.scope)
@@ -482,7 +485,7 @@ pub async fn save_rates(headers: HeaderMap, Json(body): Json<SaveRates>) -> ApiR
             return Err(ApiError::bad_request("Currencies are two different codes such as USD and JPY."));
         }
         let Some(rate) = r.rate else {
-            sqlx::query("DELETE FROM directory_currency_rate WHERE currency_from = ? AND currency_to = ?")
+            sqlx::query("DELETE FROM directory_currency_rate WHERE currency_from = $1 AND currency_to = $2")
                 .bind(from)
                 .bind(&r.currency_to)
                 .execute(&mut *tx)
@@ -493,7 +496,7 @@ pub async fn save_rates(headers: HeaderMap, Json(body): Json<SaveRates>) -> ApiR
             return Err(ApiError::bad_request(format!("The rate for {} is out of range.", r.currency_to)));
         }
         sqlx::query(
-            "INSERT INTO directory_currency_rate (currency_from, currency_to, rate_e12) VALUES (?, ?, ?) \
+            "INSERT INTO directory_currency_rate (currency_from, currency_to, rate_e12) VALUES ($1, $2, $3) \
              ON CONFLICT (currency_from, currency_to) DO UPDATE SET rate_e12 = excluded.rate_e12",
         )
         .bind(from)
@@ -506,11 +509,6 @@ pub async fn save_rates(headers: HeaderMap, Json(body): Json<SaveRates>) -> ApiR
     Ok(Json(true))
 }
 
-struct StoreRow {
-    code: String,
-    name: String,
-}
-
 /// GET /store - choose a store view and a currency.
 pub async fn page(session: Session) -> ApiResult<Response> {
     let store = store::current().await?;
@@ -520,11 +518,10 @@ pub async fn page(session: Session) -> ApiResult<Response> {
     )
     .fetch_all(pool()?)
     .await?;
-    let stores: Vec<StoreRow> = rows.into_iter().map(|(code, name)| StoreRow { code, name }).collect();
-    let currencies: Vec<String> = store.available.keys().cloned().collect();
-    let (current, currency) = (store.name.clone(), store.currency.clone());
-    let csrf_token = larust_http::csrf::token(&session).await;
-    Ok(view!("shop.store", { current, currency, stores, currencies, csrf_token }).into_response())
+    let stores: Vec<Value> = rows.into_iter().map(|(code, name)| json!({ "code": code, "name": name })).collect();
+    let currencies: Vec<&String> = store.available.keys().collect();
+    let context = json!({ "current": store.name, "currency": store.currency, "stores": stores, "currencies": currencies });
+    crate::controllers::theme_controller::page(&session, "store", context).await
 }
 
 #[derive(Deserialize)]

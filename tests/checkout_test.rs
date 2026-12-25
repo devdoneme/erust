@@ -1,3 +1,5 @@
+mod support;
+
 use larust_support::axum::body::{to_bytes, Body};
 use larust_support::axum::http::{Request, StatusCode};
 use larust_support::axum::Router;
@@ -19,13 +21,18 @@ async fn call(app: &Router, method: &str, path: &str, token: &str, body: Value) 
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
-async fn filled_cart(app: &Router, sku: &str, qty: i64) -> String {
+async fn new_cart(app: &Router, sku: &str, qty: i64) -> String {
     let (_, id) = call(app, "POST", "/V1/guest-carts", "", json!({})).await;
     let base = format!("/V1/guest-carts/{}", id.as_str().unwrap());
     let (status, body) = call(app, "POST", &format!("{base}/items"), "",
         json!({ "cartItem": { "sku": sku, "qty": qty } })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, body) = call(app, "POST", &format!("{base}/shipping-information"), "",
+    base
+}
+
+/// Choosing how to ship also holds the goods.
+async fn ship_to(app: &Router, base: &str) -> (StatusCode, Value) {
+    call(app, "POST", &format!("{base}/shipping-information"), "",
         json!({ "addressInformation": {
             "shipping_address": {
                 "email": "a@example.com", "firstname": "A", "lastname": "B",
@@ -33,7 +40,12 @@ async fn filled_cart(app: &Router, sku: &str, qty: i64) -> String {
                 "country_id": "VN", "telephone": "0900000000"
             },
             "shipping_carrier_code": "flatrate", "shipping_method_code": "flatrate"
-        }})).await;
+        }})).await
+}
+
+async fn filled_cart(app: &Router, sku: &str, qty: i64) -> String {
+    let base = new_cart(app, sku, qty).await;
+    let (status, body) = ship_to(app, &base).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     base
 }
@@ -41,10 +53,7 @@ async fn filled_cart(app: &Router, sku: &str, qty: i64) -> String {
 // One test function: the database pool and env vars are process-wide.
 #[tokio::test]
 async fn guest_checkout_flow() {
-    let db = std::env::temp_dir().join(format!("erust-test-{}.sqlite", std::process::id()));
-    let _ = std::fs::remove_file(&db);
-    std::env::set_var("DB_CONNECTION", "sqlite");
-    std::env::set_var("DB_DATABASE", &db);
+    support::database("checkout").await;
     std::env::set_var("ADMIN_TOKEN", "test-token");
     erust::connect_database().await.unwrap();
     larust_support::orm::migrate(&erust::paths().migrations()).await.unwrap();
@@ -65,11 +74,14 @@ async fn guest_checkout_flow() {
     assert_eq!(tree["children_data"][0]["children_data"][0]["name"], "Gear");
 
     // Two carts both want 2 of 3 units: only one order may succeed.
-    let first = filled_cart(&app, "T-1", 2).await;
-    let second = filled_cart(&app, "T-1", 2).await;
+    let first = new_cart(&app, "T-1", 2).await;
+    let second = new_cart(&app, "T-1", 2).await;
     let (status, _) = call(&app, "POST", &format!("{first}/items"), "",
         json!({ "cartItem": { "sku": "T-1", "qty": 2 } })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "cart may not exceed stock");
+
+    let (a, b) = tokio::join!(ship_to(&app, &first), ship_to(&app, &second));
+    assert_eq!(i32::from(a.0 == StatusCode::OK) + i32::from(b.0 == StatusCode::OK), 1, "{} {}", a.1, b.1);
 
     let pay = json!({ "paymentMethod": { "method": "checkmo" } });
     let first_order = format!("{first}/order");
@@ -262,7 +274,7 @@ async fn guest_checkout_flow() {
     let (_, stale) = call(&app, "POST", "/V1/guest-carts", "", json!({})).await;
     let stale = stale.as_str().unwrap();
     let (_, fresh) = call(&app, "POST", "/V1/guest-carts", "", json!({})).await;
-    sqlx::query("UPDATE quotes SET updated_at = 0 WHERE id = ? OR is_active = 0")
+    sqlx::query("UPDATE quotes SET updated_at = 0 WHERE id = $1 OR is_active = 0")
         .bind(stale)
         .execute(db_pool)
         .await
@@ -297,5 +309,4 @@ async fn guest_checkout_flow() {
     let (status, _) = call(&app, "POST", "/V1/integration/customer/token", "", login).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    let _ = std::fs::remove_file(&db);
 }

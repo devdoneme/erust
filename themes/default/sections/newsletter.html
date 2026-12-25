@@ -1,0 +1,9 @@
+<section id="{{ section.id }}" class="mx-auto max-w-6xl px-4 py-12">
+    <h2 class="text-xl font-bold sm:text-2xl">{{ section.settings.heading }}</h2>
+    <p class="mt-2 text-ink/70">{{ section.settings.text }}</p>
+    <form method="post" action="/newsletter" class="mt-5 flex max-w-md gap-2">
+        {% include "partials/csrf.html" %}
+        <input type="email" name="email" required autocomplete="email" placeholder="{{ t('newsletter.email') }}" aria-label="{{ t('newsletter.email') }}" class="field min-w-0 flex-1">
+        <button class="button shrink-0">{{ t("newsletter.send") }}</button>
+    </form>
+</section>

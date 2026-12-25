@@ -1,16 +1,59 @@
 // Magento REST paths. Mounted under API_PREFIX (`/rest`) by `src/lib.rs`.
 // No CSRF: these are token / cart-id authenticated, not cookie authenticated.
 use crate::controllers::{
-    address_controller as address,
+    address_controller as address, content_controller as content, feed_controller as feed,
+    download_controller as download, link_controller as link, sales_controller as sales,
     cms_controller as cms, engagement_controller as engagement,
     bundle_controller as bundle,
     configurable_controller as configurable,
     admin_controller as admin,
-    cart_controller as cart, catalog_controller as catalog, customer_controller as customer,
-    order_controller as order, magento_controller as magento,
+    cart_controller as cart, catalog_api_controller as catalog_api, channel_controller as channel, catalog_controller as catalog, customer_controller as customer,
+    order_controller as order, pos_controller, magento_controller as magento,
     rule_controller as rule, store_controller as store, group_controller as group,
+    list_controller as list, theme_controller as theme,
 };
 use larust_http::Router;
+
+/// The catalog without EAV, under `/api/v1`.
+pub fn catalog() -> Router {
+    Router::new()
+        .get("/products", catalog_api::search)
+        .post("/products", catalog_api::create_product)
+        .get("/products/{id}", catalog_api::product)
+        .put("/products/{id}", catalog_api::update_product)
+        .post("/categories", catalog_api::create_category)
+        .get("/categories/{id}", catalog_api::category)
+        .put("/categories/{id}", catalog_api::update_category)
+}
+
+/// Stock and marketplaces, under `/api/v1`. Not throttled: a sale on a
+/// marketplace sends as many messages as there are orders.
+pub fn channels() -> Router {
+    Router::new()
+        .post("/channels/{channel}/webhook", channel::webhook)
+        .get("/channels/listings", channel::listings)
+        .post("/channels/listings", channel::save_listing)
+        .get("/channels/orders", channel::orders)
+        .get("/inventory/alerts", channel::alerts)
+        .get("/inventory/levels/{sku}", channel::levels)
+        .put("/inventory/levels/{sku}/safety-stock", channel::safety)
+}
+
+/// The admin's tables, under `/api/v1`.
+pub fn lists() -> Router {
+    Router::new()
+        .get("/admin/products", list::products)
+        .get("/admin/categories", list::categories)
+        .get("/admin/customers", list::customers)
+        .get("/admin/rules/{kind}", list::rules)
+        .get("/admin/orders/{id}/documents", list::documents)
+        .get("/admin/summary", list::summary)
+        .get("/admin/themes", theme::list)
+        .get("/admin/themes/{name}", theme::show)
+        .put("/admin/themes/{name}/draft", theme::save_draft)
+        .delete("/admin/themes/{name}/draft", theme::drop_draft)
+        .post("/admin/themes/{name}/publish", theme::publish)
+}
 
 /// The V1 table alone, so tests can drive it without the rate limiter.
 pub fn v1() -> Router {
@@ -118,6 +161,91 @@ pub fn v1() -> Router {
         .get("/V1/invoices/{id}", order::show_invoice)
         .get("/V1/shipment/{id}", order::show_shipment)
         .get("/V1/creditmemo/{id}", order::show_creditmemo)
+        .post("/V1/cmsBlock", content::save_block)
+        .get("/V1/cmsBlock/{identifier}", content::block)
+        .delete("/V1/cmsBlock/{identifier}", content::delete_block)
+        .get("/V1/variables", content::variables)
+        .post("/V1/variables", content::save_variable)
+        .get("/V1/urlRewrites", content::list_rewrites)
+        .post("/V1/urlRewrites", content::save_rewrite)
+        .delete("/V1/urlRewrites/{id}", content::delete_rewrite)
+        .post("/V1/contact", content::contact)
+        .get("/V1/contact/messages", content::contact_messages)
+        .get("/V1/carts/licence", content::agreements)
+        .post("/V1/agreements", content::save_agreement)
+        .delete("/V1/agreements/{id}", content::delete_agreement)
+        .post("/V1/products/{sku}/links", link::save_links)
+        .get("/V1/products/{sku}/links/{type}", link::links)
+        .delete("/V1/products/{sku}/links/{type}/{linked}", link::remove_link)
+        .post("/V1/guest-carts/{cart_id}/grouped-items", link::add_grouped)
+        .post("/V1/carts/mine/grouped-items", link::add_grouped_mine)
+        .post("/V1/compareLists", link::create_compare)
+        .get("/V1/compareLists/{id}", link::compare)
+        .put("/V1/compareLists/{id}/{sku}", link::compare_add)
+        .delete("/V1/compareLists/{id}/{sku}", link::compare_remove)
+        .put("/V1/products/{sku}/alerts/{kind}", link::alert_add)
+        .delete("/V1/products/{sku}/alerts/{kind}", link::alert_remove)
+        .post("/V1/products/{sku}/send-friend", link::send_friend)
+        .get("/V1/orders", sales::orders)
+        .get("/V1/orders/{id}/statuses", sales::status)
+        .post("/V1/orders/{id}/hold", sales::hold)
+        .post("/V1/orders/{id}/unhold", sales::unhold)
+        .get("/V1/orders/{id}/comments", sales::comments)
+        .post("/V1/orders/{id}/comments", sales::add_comment)
+        .get("/V1/orders/{id}/gift-messages", sales::order_gifts)
+        .get("/V1/guest-carts/{cart_id}/gift-message", sales::gifts)
+        .post("/V1/guest-carts/{cart_id}/gift-message", sales::gift)
+        .post("/V1/guest-carts/{cart_id}/gift-message/{item_id}", sales::gift_item)
+        .get("/V1/carts/mine/gift-message", sales::gifts_mine)
+        .post("/V1/carts/mine/gift-message", sales::gift_mine)
+        .post("/V1/carts/mine/gift-message/{item_id}", sales::gift_item_mine)
+        .get("/V1/reports/{name}", sales::report)
+        .get("/V1/stockItems/lowStock", sales::low_stock)
+        .get("/V1/directory/countries", feed::countries)
+        .get("/V1/directory/countries/{id}", feed::country)
+        .get("/V1/export/products", feed::export)
+        .post("/V1/import/products", feed::import)
+        .put("/V1/downloadable-files/{name}", download::upload)
+        .get("/V1/products/{sku}/downloadable-links", download::links)
+        .post("/V1/products/{sku}/downloadable-links", download::save_link)
+        .delete("/V1/products/downloadable-links/{id}", download::delete_link)
+        .get("/V1/customers/me/downloads", download::mine)
+        .post("/V1/invoices/{id}/emails", order::mail_invoice)
+        .post("/V1/shipment/{id}/emails", order::mail_shipment)
+        .post("/V1/creditmemo/{id}/emails", order::mail_creditmemo)
+        .merge("", pos())
+}
+
+/// Point of sale; also behind `/pos/api` for the cashier's screen.
+pub fn pos() -> Router {
+    use pos_controller as pos;
+    Router::new()
+        .get("/V1/pos/registers", pos::registers)
+        .post("/V1/pos/registers", pos::save_register)
+        .post("/V1/pos/registers/{id}/open", pos::open)
+        .get("/V1/pos/products", pos::products)
+        .get("/V1/pos/sessions/{id}", pos::session)
+        .post("/V1/pos/sessions/{id}/preview", pos::preview)
+        .post("/V1/pos/sessions/{id}/sales", pos::sell)
+        .post("/V1/pos/sessions/{id}/refunds", pos::refund)
+        .post("/V1/pos/sessions/{id}/cash", pos::cash)
+        .post("/V1/pos/sessions/{id}/close", pos::close)
+        .get("/V1/pos/sales/{order}", pos::sale)
+        .get("/V1/pos/sales", pos::sales)
+        .get("/V1/pos/sessions", pos::sessions)
+        .get("/V1/pos/me", pos::me)
+        .get("/V1/pos/customers", pos::customers)
+        .post("/V1/pos/customers", pos::add_customer)
+        .get("/V1/pos/registers/{id}/parked", pos::parked)
+        .post("/V1/pos/registers/{id}/parked", pos::park)
+        .post("/V1/pos/parked/{id}/take", pos::unpark)
+        .get("/V1/pos/report", pos::report)
+        .get("/V1/pos/locations", pos::locations)
+        .post("/V1/pos/locations", pos::save_location)
+        .get("/V1/pos/stock", pos::stock_list)
+        .get("/V1/pos/stock/moves", pos::stock_moves)
+        .post("/V1/pos/stock/moves", pos::move_stock)
+        .post("/V1/pos/stock/counts", pos::count_stock)
 }
 
 pub fn routes() -> Router {

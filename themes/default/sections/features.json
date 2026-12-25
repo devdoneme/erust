@@ -1,0 +1,9 @@
+{ "label": "Cam kết", "settings": [
+  { "id": "heading", "type": "text", "label": "Tiêu đề", "default": "" },
+  { "id": "items", "type": "list", "label": "Các mục", "fields": [
+    { "id": "title", "type": "text", "label": "Tiêu đề" }, { "id": "text", "type": "text", "label": "Nội dung" } ],
+    "default": [
+      { "title": "Giao hàng tận nơi", "text": "Theo dõi đơn trong tài khoản của bạn" },
+      { "title": "Mua không cần tài khoản", "text": "Chỉ cần địa chỉ và số điện thoại" },
+      { "title": "Hỗ trợ khi cần", "text": "Liên hệ với cửa hàng qua thông tin cuối trang" } ] }
+] }

@@ -8,14 +8,14 @@ use larust_support::serde_json::{json, Value};
 use serde::Deserialize;
 
 use crate::middleware::admin::authorize;
-use crate::models::product::COLUMNS;
+use crate::models::product::{COLUMNS, TYPES};
 use crate::models::{Category, Product};
-use crate::services::{store, ApiError, ApiResult};
+use crate::services::{catalog, stock, store, ApiError, ApiResult};
 
 /// Filters as `?, ?` pairs so the SQL stays static; NULL disables one.
-const WHERE: &str = "FROM store_products p WHERE store_id = ? AND status = 1 \
-    AND (? IS NULL OR sku = ?) AND (? IS NULL OR name LIKE ?) \
-    AND (? IS NULL OR price_cents >= ?) AND (? IS NULL OR price_cents <= ?)";
+const WHERE: &str = "FROM store_products p WHERE store_id = $1 AND status = 1 \
+    AND ($2 IS NULL OR sku = $3) AND ($4 IS NULL OR name ILIKE $5) \
+    AND ($6 IS NULL OR price_cents >= $7) AND ($8 IS NULL OR price_cents <= $9)";
 
 #[derive(Default)]
 struct Filters {
@@ -71,7 +71,7 @@ pub async fn products(Query(query): Query<HashMap<String, String>>) -> ApiResult
     let store = store::current().await?;
 
     let list = format!(
-        "SELECT p.id, p.sku, p.name, p.price_cents, p.status, p.type_id, p.qty, p.final_cents {WHERE} ORDER BY id LIMIT ? OFFSET ?"
+        "SELECT p.id, p.sku, p.name, p.price_cents, p.status, p.type_id, p.qty, p.final_cents {WHERE} ORDER BY id LIMIT $10 OFFSET $11"
     );
     // Only the constant WHERE is interpolated; every value is bound.
     let items: Vec<Product> = sqlx::query_as(sqlx::AssertSqlSafe(list))
@@ -124,7 +124,7 @@ pub async fn search(Query(query): Query<HashMap<String, String>>) -> ApiResult<J
 /// The product as this store view has it; store 0 knows every product.
 async fn find(store_id: i64, sku: &str) -> ApiResult<Option<Product>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM store_products p WHERE p.store_id = ? AND p.sku = ?"
+        "SELECT {COLUMNS} FROM store_products p WHERE p.store_id = $1 AND p.sku = $2"
     )))
     .bind(store_id)
     .bind(sku)
@@ -139,7 +139,24 @@ fn no_product() -> ApiError {
 pub async fn product(Path(sku): Path<String>) -> ApiResult<Json<Value>> {
     let store = store::current().await?;
     let found = find(store.id, &sku).await?.filter(|p| p.status == 1).ok_or_else(no_product)?;
-    Ok(Json(found.to_magento(&store)))
+    with_attributes(&found, &store).await
+}
+
+/// One product also lists its attributes, all as texts.
+async fn with_attributes(product: &Product, store: &store::Store) -> ApiResult<Json<Value>> {
+    let attributes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT attribute_code, value FROM product_attributes WHERE product_id = $1 AND value IS NOT NULL \
+         UNION ALL SELECT 'barcode', barcode FROM products WHERE id = $1 AND barcode IS NOT NULL ORDER BY 1",
+    )
+    .bind(product.id)
+    .fetch_all(pool()?)
+    .await?;
+    let mut shown = product.to_magento(store);
+    shown["custom_attributes"] = attributes
+        .into_iter()
+        .map(|(code, value)| json!({ "attribute_code": code, "value": value }))
+        .collect();
+    Ok(Json(shown))
 }
 
 #[derive(Deserialize)]
@@ -177,18 +194,18 @@ struct Stock {
 }
 
 /// Magento attributes that erust keeps in columns; '' clears them.
-const SPECIAL: [(&str, &str); 3] = [
+const SPECIAL: [(&str, &str); 4] = [
+    ("barcode", "UPDATE products SET barcode = NULLIF($1, '') WHERE id = $2"),
     ("special_price", "UPDATE products SET special_price_cents = \
-        CAST(ROUND(CAST(NULLIF(?, '') AS REAL) * 100) AS INTEGER) WHERE id = ?"),
-    ("special_from_date", "UPDATE products SET special_from_date = NULLIF(?, '') WHERE id = ?"),
-    ("special_to_date", "UPDATE products SET special_to_date = NULLIF(?, '') WHERE id = ?"),
+        ROUND(NULLIF($1, '')::NUMERIC * 100)::BIGINT WHERE id = $2"),
+    ("special_from_date", "UPDATE products SET special_from_date = NULLIF($1, '') WHERE id = $2"),
+    ("special_to_date", "UPDATE products SET special_to_date = NULLIF($1, '') WHERE id = $2"),
 ];
 
 /// Dates are compared as text, so only real 'YYYY-MM-DD' dates may be stored.
 pub(crate) async fn check_date(value: Option<&str>) -> ApiResult<()> {
     let Some(value) = value else { return Ok(()) };
-    let (valid,): (i64,) = sqlx::query_as("SELECT COALESCE(date(?, '+0 days') = ?, 0)")
-        .bind(value)
+    let (valid,): (i64,) = sqlx::query_as("SELECT CASE WHEN $1 ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND pg_input_is_valid($1, 'date') THEN 1 ELSE 0 END")
         .bind(value)
         .fetch_one(pool()?)
         .await?;
@@ -223,8 +240,8 @@ pub async fn save_product(
     if input.status.is_some_and(|s| s != 1 && s != 2) {
         return Err(ApiError::bad_request("Status must be 1 (enabled) or 2 (disabled)."));
     }
-    if input.type_id.as_deref().is_some_and(|t| !["simple", "configurable", "bundle"].contains(&t)) {
-        return Err(ApiError::bad_request("type_id must be simple, configurable or bundle."));
+    if input.type_id.as_deref().is_some_and(|t| !TYPES.contains(&t)) {
+        return Err(ApiError::bad_request("type_id must be simple, configurable, bundle, grouped, virtual or downloadable."));
     }
     let existing = find(0, sku).await?;
     // The type is fixed at creation, as in Magento.
@@ -256,28 +273,30 @@ pub async fn save_product(
 
     // Omitted values keep the current ones on update.
     let (id,): (i64,) = sqlx::query_as(
-        "INSERT INTO products (sku, name, price_cents, status, qty, type_id) \
-         VALUES (?, COALESCE(?, ''), COALESCE(?, 0), COALESCE(?, 1), COALESCE(?, 0), COALESCE(?, 'simple')) \
-         ON CONFLICT (sku) DO UPDATE SET name = COALESCE(?, name), price_cents = COALESCE(?, price_cents), \
-         status = COALESCE(?, status), qty = COALESCE(?, qty) RETURNING id",
+        "INSERT INTO products (sku, name, price_cents, status, type_id) \
+         VALUES ($1, COALESCE($2, ''), COALESCE($3, 0), COALESCE($4, 1), COALESCE($5, 'simple')) \
+         ON CONFLICT (sku) DO UPDATE SET name = COALESCE($6, products.name), price_cents = COALESCE($7, products.price_cents), \
+         status = COALESCE($8, products.status) RETURNING id",
     )
     .bind(sku)
     .bind(name)
     .bind(price)
     .bind(input.status)
-    .bind(qty)
     .bind(input.type_id.as_deref())
     .bind(name.filter(|_| store_id.is_none()))
     .bind(price.filter(|_| !own_prices))
     .bind(input.status.filter(|_| store_id.is_none()))
-    .bind(qty)
     .fetch_one(&mut *tx)
     .await?;
+    if let Some(qty) = qty {
+        stock::set_online(&mut tx, id, qty).await?;
+    }
     if let Some(store_id) = store_id {
         sqlx::query(
-            "INSERT INTO product_store_values (product_id, store_id, name, status) VALUES (?, ?, ?, ?) \
+            "INSERT INTO product_store_values (product_id, store_id, name, status) VALUES ($1, $2, $3, $4) \
              ON CONFLICT (product_id, store_id) DO UPDATE SET \
-             name = COALESCE(excluded.name, name), status = COALESCE(excluded.status, status)",
+             name = COALESCE(excluded.name, product_store_values.name), \
+             status = COALESCE(excluded.status, product_store_values.status)",
         )
         .bind(id)
         .bind(store_id)
@@ -288,8 +307,8 @@ pub async fn save_product(
     }
     if own_prices {
         sqlx::query(
-            "INSERT INTO product_website_prices (product_id, website_id, price_cents) VALUES (?, ?, ?) \
-             ON CONFLICT (product_id, website_id) DO UPDATE SET price_cents = COALESCE(excluded.price_cents, price_cents)",
+            "INSERT INTO product_website_prices (product_id, website_id, price_cents) VALUES ($1, $2, $3) \
+             ON CONFLICT (product_id, website_id) DO UPDATE SET price_cents = COALESCE(excluded.price_cents, product_website_prices.price_cents)",
         )
         .bind(id)
         .bind(store.website_id)
@@ -301,18 +320,19 @@ pub async fn save_product(
     let website_ids = website_ids
         .or_else(|| (existing.is_none() && store.write_scope().is_some()).then(|| vec![store.website_id]));
     if let Some(ids) = website_ids {
-        sqlx::query("DELETE FROM product_websites WHERE product_id = ?").bind(id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM product_websites WHERE product_id = $1").bind(id).execute(&mut *tx).await?;
         for website in ids {
             assign_website(&mut tx, id, website).await?;
         }
     }
 
     // Listed attributes are set or replaced; an empty value removes one.
+    let mut specs = Vec::new();
     for attribute in attributes {
         if own_prices && attribute.attribute_code == "special_price" {
             let special = attribute.value.parse::<f64>().ok().map(cents);
             sqlx::query(
-                "UPDATE product_website_prices SET special_price_cents = ? WHERE product_id = ? AND website_id = ?",
+                "UPDATE product_website_prices SET special_price_cents = $1 WHERE product_id = $2 AND website_id = $3",
             )
             .bind(special)
             .bind(id)
@@ -321,56 +341,42 @@ pub async fn save_product(
             .await?;
         } else if let Some((_, update)) = SPECIAL.iter().find(|(code, _)| *code == attribute.attribute_code) {
             sqlx::query(*update).bind(&attribute.value).bind(id).execute(&mut *tx).await?;
-        } else if attribute.value.is_empty() {
-            sqlx::query("DELETE FROM product_attributes WHERE attribute_code = ? AND product_id = ?")
-                .bind(&attribute.attribute_code)
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
         } else {
-            sqlx::query(
-                "INSERT INTO product_attributes (product_id, attribute_code, value) VALUES (?, ?, ?) \
-                 ON CONFLICT (product_id, attribute_code) DO UPDATE SET value = excluded.value",
-            )
-            .bind(id)
-            .bind(&attribute.attribute_code)
-            .bind(&attribute.value)
-            .execute(&mut *tx)
-            .await?;
+            specs.push((attribute.attribute_code, attribute.value));
         }
     }
+    catalog::set_attributes(&mut tx, id, &specs).await?;
     tx.commit().await?;
 
-    reindex_product(id, sku).await?;
+    reindex_product(sku).await?;
     let shown = if store.explicit { store.id } else { 0 };
     // A store view that does not sell the product answers with the defaults.
     let saved = match find(shown, sku).await? {
         Some(product) => product,
         None => find(0, sku).await?.ok_or_else(no_product)?,
     };
-    Ok(Json(saved.to_magento(&store)))
+    with_attributes(&saved, &store).await
 }
 
 fn cents(value: f64) -> i64 {
     (value * 100.0).round() as i64
 }
 
-async fn reindex_product(id: i64, sku: &str) -> ApiResult<()> {
+pub(crate) async fn reindex_product(sku: &str) -> ApiResult<()> {
     crate::services::price_rules::reindex(Some(sku)).await?;
-    crate::services::search::index_store_names(id).await?;
     crate::services::opensearch::index_product(sku).await;
     Ok(())
 }
 
 async fn assign_website(tx: &mut sqlx::Transaction<'_, sqlx::Any>, product: i64, website: i64) -> ApiResult<()> {
-    let known: Option<(i64,)> = sqlx::query_as("SELECT id FROM websites WHERE id = ? AND id > 0")
+    let known: Option<(i64,)> = sqlx::query_as("SELECT id FROM websites WHERE id = $1 AND id > 0")
         .bind(website)
         .fetch_optional(&mut **tx)
         .await?;
     if known.is_none() {
         return Err(ApiError::bad_request(format!("No website with ID {website}.")));
     }
-    sqlx::query("INSERT OR IGNORE INTO product_websites (product_id, website_id) VALUES (?, ?)")
+    sqlx::query("INSERT INTO product_websites (product_id, website_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
         .bind(product)
         .bind(website)
         .execute(&mut **tx)
@@ -400,7 +406,7 @@ pub async fn add_website(
     let mut tx = pool()?.begin().await?;
     assign_website(&mut tx, id, body.link.website_id).await?;
     tx.commit().await?;
-    reindex_product(id, &sku).await?;
+    reindex_product(&sku).await?;
     Ok(Json(true))
 }
 
@@ -411,7 +417,7 @@ pub async fn remove_website(
 ) -> ApiResult<Json<bool>> {
     authorize(&headers, "Magento_Catalog::products").await?;
     let id = find(0, &sku).await?.ok_or_else(no_product)?.id;
-    let done = sqlx::query("DELETE FROM product_websites WHERE product_id = ? AND website_id = ?")
+    let done = sqlx::query("DELETE FROM product_websites WHERE product_id = $1 AND website_id = $2")
         .bind(id)
         .bind(website)
         .execute(pool()?)
@@ -419,7 +425,7 @@ pub async fn remove_website(
     if done.rows_affected() == 0 {
         return Err(ApiError::not_found("The product is not on this website."));
     }
-    reindex_product(id, &sku).await?;
+    reindex_product(&sku).await?;
     Ok(Json(true))
 }
 
@@ -431,20 +437,20 @@ pub async fn use_defaults(headers: HeaderMap, Path(sku): Path<String>) -> ApiRes
     let store_id = store.write_scope().ok_or_else(|| ApiError::bad_request("Name a store view in the URL."))?;
     let id = find(0, &sku).await?.ok_or_else(no_product)?.id;
     let mut tx = pool()?.begin().await?;
-    sqlx::query("DELETE FROM product_store_values WHERE product_id = ? AND store_id = ?")
+    sqlx::query("DELETE FROM product_store_values WHERE product_id = $1 AND store_id = $2")
         .bind(id)
         .bind(store_id)
         .execute(&mut *tx)
         .await?;
     if store.website_prices() {
-        sqlx::query("DELETE FROM product_website_prices WHERE product_id = ? AND website_id = ?")
+        sqlx::query("DELETE FROM product_website_prices WHERE product_id = $1 AND website_id = $2")
             .bind(id)
             .bind(store.website_id)
             .execute(&mut *tx)
             .await?;
     }
     tx.commit().await?;
-    reindex_product(id, &sku).await?;
+    reindex_product(&sku).await?;
     Ok(Json(true))
 }
 
@@ -454,7 +460,7 @@ pub(crate) async fn category_rows() -> ApiResult<(Vec<Category>, i64)> {
     let store = store::current().await?;
     let all: Vec<Category> = sqlx::query_as(
         "SELECT id, parent_id, name, is_active, position FROM store_categories \
-         WHERE store_id = ? ORDER BY position, id",
+         WHERE store_id = $1 ORDER BY position, id",
     )
     .bind(store.id)
     .fetch_all(pool()?)
@@ -502,15 +508,16 @@ pub async fn update_category(
     }
     let query = match store::current().await?.write_scope() {
         None => sqlx::query(
-            "UPDATE categories SET name = COALESCE(?, name), is_active = COALESCE(?, is_active) WHERE id = ?",
+            "UPDATE categories SET name = COALESCE($1, name), is_active = COALESCE($2, is_active) WHERE id = $3",
         )
         .bind(name)
         .bind(is_active.map(i64::from))
         .bind(id),
         Some(store_id) => sqlx::query(
-            "INSERT INTO category_store_values (name, is_active, category_id, store_id) VALUES (?, ?, ?, ?) \
+            "INSERT INTO category_store_values (name, is_active, category_id, store_id) VALUES ($1, $2, $3, $4) \
              ON CONFLICT (category_id, store_id) DO UPDATE SET \
-             name = COALESCE(excluded.name, name), is_active = COALESCE(excluded.is_active, is_active)",
+             name = COALESCE(excluded.name, category_store_values.name), \
+             is_active = COALESCE(excluded.is_active, category_store_values.is_active)",
         )
         .bind(name)
         .bind(is_active.map(i64::from))
@@ -535,7 +542,7 @@ struct CategoryInput {
 }
 
 async fn category_exists(id: i64) -> ApiResult<()> {
-    sqlx::query_as::<_, (i64,)>("SELECT id FROM categories WHERE id = ?")
+    sqlx::query_as::<_, (i64,)>("SELECT id FROM categories WHERE id = $1")
         .bind(id)
         .fetch_optional(pool()?)
         .await?
@@ -553,7 +560,7 @@ pub async fn create_category(headers: HeaderMap, Json(body): Json<SaveCategory>)
     let parent = input.parent_id.unwrap_or(2);
     category_exists(parent).await?;
     let created: Category = sqlx::query_as(
-        "INSERT INTO categories (parent_id, name, is_active, position) VALUES (?, ?, ?, ?) \
+        "INSERT INTO categories (parent_id, name, is_active, position) VALUES ($1, $2, $3, $4) \
          RETURNING id, parent_id, name, is_active, position",
     )
     .bind(parent)
@@ -577,7 +584,7 @@ pub async fn category_products(headers: HeaderMap, Path(id): Path<i64>) -> ApiRe
     category_exists(id).await?;
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT p.sku, c.position FROM category_products c JOIN products p ON p.id = c.product_id \
-         WHERE c.category_id = ? ORDER BY c.position, p.id",
+         WHERE c.category_id = $1 ORDER BY c.position, p.id",
     )
     .bind(id)
     .fetch_all(pool()?)
@@ -611,7 +618,7 @@ pub async fn assign_product(
     category_exists(id).await?;
     let product = find(0, &body.product_link.sku).await?.ok_or_else(no_product)?;
     sqlx::query(
-        "INSERT INTO category_products (category_id, product_id, position) VALUES (?, ?, ?) \
+        "INSERT INTO category_products (category_id, product_id, position) VALUES ($1, $2, $3) \
          ON CONFLICT (category_id, product_id) DO UPDATE SET position = excluded.position",
     )
     .bind(id)
@@ -630,7 +637,7 @@ pub async fn unassign_product(
 ) -> ApiResult<Json<bool>> {
     authorize(&headers, "Magento_Catalog::categories").await?;
     let product = find(0, &sku).await?.ok_or_else(no_product)?;
-    let removed = sqlx::query("DELETE FROM category_products WHERE category_id = ? AND product_id = ?")
+    let removed = sqlx::query("DELETE FROM category_products WHERE category_id = $1 AND product_id = $2")
         .bind(id)
         .bind(product.id)
         .execute(pool()?)

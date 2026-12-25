@@ -1,0 +1,4 @@
+<p class="mt-1">
+    <span class="font-semibold">{{ t("product.from", price=product.price) if product.has_variants else product.price }}</span>
+    {% if product.was %}<s class="ml-1 text-sm text-ink/60">{{ product.was }}</s>{% endif %}
+</p>

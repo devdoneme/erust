@@ -1,0 +1,31 @@
+{# With scripts a button for every size and colour; without, one list. #}
+<form method="post" action="/cart/add" class="mt-4" x-data='variants({{ choices|tojson }}, {{ axes|tojson }})'>
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="product_id" value="{{ product.id }}">
+    <p class="text-2xl">
+        <span class="font-semibold" x-text='chosen ? chosen.price : {{ t("product.from", price=product.price)|tojson }}'>{{ t("product.from", price=product.price) }}</span>
+        <s class="ml-1 text-base text-ink/60" x-show="chosen?.was" x-text="chosen?.was" x-cloak></s>
+    </p>
+    <template x-for="axis in axes" :key="axis.name">
+        <fieldset class="mt-5">
+            <legend class="mb-2 text-sm font-semibold"><span x-text="axis.label"></span><span class="font-normal" x-text="picked[axis.name] ? ': ' + picked[axis.name] : ''"></span></legend>
+            <div class="flex flex-wrap gap-2">
+                <template x-for="value in axis.values" :key="value">
+                    <button type="button" class="chip" x-text="value" @click="pick(axis.name, value)"
+                        :class="{ 'is-chosen': picked[axis.name] === value, 'is-off': !possible(axis.name, value) }" :aria-pressed="picked[axis.name] === value"></button>
+                </template>
+            </div>
+        </fieldset>
+    </template>
+    <label class="mt-5 block text-sm" :class="{ 'sr-only': axes.length }">{{ t("product.choose") }}
+        <select name="sku" x-model="sku" :tabindex="axes.length ? -1 : 0" class="field mt-1 w-full">
+            {% for choice in choices %}<option value="{{ choice.sku }}" {{ 'disabled' if choice.sold_out }}>{{ choice.name }} – {{ choice.price }}{{ ' (' ~ t("product.sold_out") ~ ')' if choice.sold_out }}</option>{% endfor %}
+        </select>
+    </label>
+    <div class="mt-6 flex gap-3">
+        <input type="number" name="qty" value="1" min="1" max="10000" aria-label="{{ t('product.qty') }}" class="field w-20">
+        <button class="button flex-1" {{ 'disabled' if product.sold_out }} :disabled="!chosen || chosen.sold_out"
+            x-text='chosen?.sold_out ? {{ t("product.sold_out")|tojson }} : chosen ? {{ t("product.add")|tojson }} : {{ t("product.not_made")|tojson }}'>{{ t("product.sold_out") if product.sold_out else t("product.add") }}</button>
+    </div>
+    <p class="mt-4 text-sm text-ink/70" x-show="chosen" x-cloak>{{ t("product.sku") }}: <span x-text="sku"></span></p>
+</form>

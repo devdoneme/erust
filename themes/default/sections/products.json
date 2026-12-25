@@ -1,0 +1,7 @@
+{ "label": "Lưới sản phẩm", "data": "products", "settings": [
+  { "id": "heading", "type": "text", "label": "Tiêu đề", "default": "Sản phẩm mới" },
+  { "id": "category", "type": "category", "label": "Danh mục", "default": 0 },
+  { "id": "sort", "type": "select", "label": "Sắp xếp", "default": "new", "options": [
+    { "value": "new", "label": "Mới nhất" }, { "value": "price_asc", "label": "Giá thấp trước" }, { "value": "price_desc", "label": "Giá cao trước" }, { "value": "name", "label": "Tên" } ] },
+  { "id": "count", "type": "number", "label": "Số sản phẩm", "default": 8, "min": 2, "max": 24 }
+] }

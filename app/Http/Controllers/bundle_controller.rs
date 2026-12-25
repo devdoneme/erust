@@ -29,7 +29,7 @@ pub async fn add_component(
     let bundle = id_of(&sku, "bundle").await?;
     let child = id_of(&body.child_sku, "simple").await?;
     sqlx::query(
-        "INSERT INTO bundle_components (bundle_id, child_id, qty) VALUES (?, ?, ?) \
+        "INSERT INTO bundle_components (bundle_id, child_id, qty) VALUES ($1, $2, $3) \
          ON CONFLICT (bundle_id, child_id) DO UPDATE SET qty = excluded.qty",
     )
     .bind(bundle)

@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("nav.store") }} – {% endblock %}
+{% block main %}
+<div class="mx-auto max-w-3xl px-4 py-10">
+    <h1 class="text-2xl font-bold">{{ t("nav.store") }}</h1>
+    <p class="mt-2">{{ t("store.now", store=current, currency=currency) }}</p>
+    <h2 class="mt-8 mb-3 font-semibold">{{ t("store.store") }}</h2>
+    <div class="flex flex-wrap gap-2">
+        {% for s in stores %}<form method="post" action="/store">{% include "partials/csrf.html" %}<input type="hidden" name="store" value="{{ s.code }}"><button class="chip">{{ s.name }}</button></form>{% endfor %}
+    </div>
+    <h2 class="mt-8 mb-3 font-semibold">{{ t("store.currency") }}</h2>
+    <div class="flex flex-wrap gap-2">
+        {% for code in currencies %}<form method="post" action="/store">{% include "partials/csrf.html" %}<input type="hidden" name="currency" value="{{ code }}"><button class="chip {{ 'is-chosen' if code == currency }}">{{ code }}</button></form>{% endfor %}
+    </div>
+</div>
+{% endblock %}

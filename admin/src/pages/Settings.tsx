@@ -1,0 +1,112 @@
+import { useEffect, useState } from 'react';
+import { PageContainer, ProCard, ProForm, ProFormDigit, ProFormSelect, ProFormText } from '@ant-design/pro-components';
+import { Alert, App, Select, Spin } from 'antd';
+import { get, message as text, put } from '../api';
+
+interface Setting { scope: string; scope_id: number; path: string; value: string }
+interface Field { path: string; label: string; kind: 'text' | 'amount' | 'switch'; hint?: string; everywhere?: boolean }
+
+const GROUPS: { title: string; fields: Field[] }[] = [
+    { title: 'Cửa hàng', fields: [
+        { path: 'general/store_information/name', label: 'Tên cửa hàng', kind: 'text' },
+        { path: 'web/unsecure/base_url', label: 'Địa chỉ web', kind: 'text', hint: 'https://…' },
+        { path: 'general/locale/code', label: 'Ngôn ngữ', kind: 'text', hint: 'vi_VN, en_US' },
+    ] },
+    { title: 'Tiền tệ', fields: [
+        { path: 'currency/options/base', label: 'Tiền tệ gốc', kind: 'text', hint: 'Giá và đơn hàng lưu theo tiền này. Đổi khi đã có đơn sẽ làm sai số cũ', everywhere: true },
+        { path: 'currency/options/default', label: 'Tiền tệ hiển thị', kind: 'text', hint: 'VND, USD' },
+        { path: 'currency/options/allow', label: 'Tiền tệ cho chọn', kind: 'text', hint: 'VND,USD' },
+    ] },
+    { title: 'Vận chuyển', fields: [
+        { path: 'carriers/flatrate/active', label: 'Phí cố định', kind: 'switch' },
+        { path: 'carriers/flatrate/price', label: 'Phí cố định mỗi sản phẩm', kind: 'amount' },
+        { path: 'carriers/freeshipping/active', label: 'Miễn phí giao', kind: 'switch' },
+        { path: 'carriers/freeshipping/free_shipping_subtotal', label: 'Miễn phí từ', kind: 'amount' },
+        { path: 'carriers/tablerate/active', label: 'Theo bảng phí', kind: 'switch' },
+    ] },
+    { title: 'Thanh toán', fields: [
+        { path: 'payment/cashondelivery/active', label: 'Thu tiền khi giao (COD)', kind: 'switch' },
+        { path: 'payment/banktransfer/active', label: 'Chuyển khoản', kind: 'switch' },
+        { path: 'payment/checkmo/active', label: 'Séc / lệnh chuyển tiền', kind: 'switch' },
+        { path: 'payment/purchaseorder/active', label: 'Đơn mua hàng', kind: 'switch' },
+    ] },
+    { title: 'Email và khác', fields: [
+        { path: 'sales_email/invoice/enabled', label: 'Email hóa đơn', kind: 'switch' },
+        { path: 'sales_email/shipment/enabled', label: 'Email giao hàng', kind: 'switch' },
+        { path: 'sales_email/creditmemo/enabled', label: 'Email hoàn tiền', kind: 'switch' },
+        { path: 'checkout/options/enable_agreements', label: 'Bắt đồng ý điều khoản', kind: 'switch' },
+        { path: 'sendfriend/email/enabled', label: 'Gửi cho bạn bè', kind: 'switch' },
+        { path: 'catalog/price/scope', label: 'Giá riêng theo website', kind: 'switch', everywhere: true },
+    ] },
+];
+type Values = Record<string, string | number | null | undefined>;
+
+export default function Settings() {
+    const { message } = App.useApp();
+    const [form] = ProForm.useForm<Values>();
+    const [all, setAll] = useState<Setting[]>();
+    const [scopes, setScopes] = useState([{ value: 'default:0', label: 'Tất cả cửa hàng' }]);
+    const [scope, setScope] = useState('default:0');
+    const [error, setError] = useState('');
+    const load = () => get<Setting[]>('rest/config').then(setAll, (e) => setError(text(e)));
+    useEffect(() => {
+        void load();
+        // Needs a right of its own; without it only the shared settings show.
+        Promise.all([get<{ id: number; name: string }[]>('rest/store/websites'), get<{ id: number; name: string }[]>('rest/store/storeViews')]).then(([sites, views]) => {
+            setScopes((s) => [
+                s[0], ...sites.filter((w) => w.id > 0).map((w) => ({ value: `websites:${w.id}`, label: `Website: ${w.name}` })),
+                ...views.filter((v) => v.id > 0).map((v) => ({ value: `stores:${v.id}`, label: `Cửa hàng: ${v.name}` })),
+            ]);
+        }, () => undefined);
+    }, []);
+    const [kind, id] = scope.split(':');
+    const stored = (path: string) => all?.find((s) => s.scope === kind && s.scope_id === Number(id) && s.path === path)?.value;
+    const shown = (f: Field) => {
+        const value = stored(f.path);
+        return f.kind === 'amount' && value !== undefined ? Number(value) : value;
+    };
+    const groups = GROUPS.map((g) => ({ ...g, fields: g.fields.filter((f) => kind === 'default' || !f.everywhere) })).filter((g) => g.fields.length);
+    useEffect(() => {
+        if (all) form.setFieldsValue(Object.fromEntries(GROUPS.flatMap((g) => g.fields).map((f) => [f.path, shown(f)])));
+    }, [all, scope]);
+
+    async function save(values: Values) {
+        const changes = groups.flatMap((g) => g.fields)
+            .map((f) => ({ f, value: values[f.path] == null || values[f.path] === '' ? null : String(values[f.path]) }))
+            .filter(({ f, value }) => value !== (stored(f.path) ?? null));
+        const failed: string[] = [];
+        // One after another: a currency has to be allowed before it is the default.
+        for (const { f, value } of changes) {
+            try {
+                await put('rest/config', { scope: kind, scope_id: Number(id), path: f.path, value });
+            } catch (e) {
+                failed.push(`${f.label}: ${text(e)}`);
+            }
+        }
+        if (failed.length) message.error({ content: failed.join(' — '), duration: 10 });
+        else message.success(changes.length ? 'Đã lưu cấu hình' : 'Không có gì thay đổi');
+        if (failed.length < changes.length) await load();
+    }
+
+    if (error) return <PageContainer title="Cấu hình"><Alert type="error" title={error} /></PageContainer>;
+    if (!all) return <Spin style={{ display: 'block', margin: '80px auto' }} />;
+    const unset = kind === 'default' ? 'Mặc định của hệ thống' : 'Theo cấp trên';
+    return (
+        <PageContainer title="Cấu hình" extra={<Select value={scope} options={scopes} onChange={setScope} style={{ minWidth: 220 }} aria-label="Phạm vi" />}>
+            <ProForm<Values> form={form} onFinish={save} submitter={{ searchConfig: { submitText: 'Lưu cấu hình' }, resetButtonProps: false }}>
+                {groups.map((g) => (
+                    <ProCard key={g.title} title={g.title} style={{ marginBottom: 16 }}>
+                        <ProForm.Group>
+                            {g.fields.map((f) => {
+                                const shared = { name: f.path, label: f.label, tooltip: f.hint, placeholder: unset, width: 'md' as const };
+                                if (f.kind === 'amount') return <ProFormDigit key={f.path} {...shared} min={0} />;
+                                if (f.kind === 'switch') return <ProFormSelect key={f.path} {...shared} options={[{ value: '1', label: 'Bật' }, { value: '0', label: 'Tắt' }]} />;
+                                return <ProFormText key={f.path} {...shared} />;
+                            })}
+                        </ProForm.Group>
+                    </ProCard>
+                ))}
+            </ProForm>
+        </PageContainer>
+    );
+}

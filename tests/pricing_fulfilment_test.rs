@@ -1,3 +1,5 @@
+mod support;
+
 use erust::services::fulfilment::slice;
 use erust::services::price_rules::catalog_price;
 use larust_support::axum::body::{to_bytes, Body};
@@ -95,10 +97,7 @@ fn arithmetic() {
 // One test function: the database pool and env vars are process-wide.
 #[tokio::test]
 async fn price_rules_and_partial_fulfilment() {
-    let db = std::env::temp_dir().join(format!("erust-pricing-{}.sqlite", std::process::id()));
-    let _ = std::fs::remove_file(&db);
-    std::env::set_var("DB_CONNECTION", "sqlite");
-    std::env::set_var("DB_DATABASE", &db);
+    support::database("pricing_fulfilment").await;
     std::env::set_var("ADMIN_TOKEN", "test-token");
     erust::connect_database().await.unwrap();
     larust_support::orm::migrate(&erust::paths().migrations()).await.unwrap();
@@ -200,9 +199,10 @@ async fn price_rules_and_partial_fulfilment() {
     run("INSERT INTO tax_rates (country_id, rate_bp) VALUES ('VN', 700)").await;
     api.ok("POST", "/V1/salesRules", rule(json!({ "coupon_code": "TEN" }))).await;
     api.product("P-3", 33.33, 10, json!([])).await;
+    // Counted first: choosing how to ship already sets the goods aside.
+    let p2 = api.stock("P-2").await.as_i64().unwrap();
     let cart = api.cart(&[("P-3", 3), ("KIT", 2)]).await;
     api.ok("PUT", &format!("{cart}/coupons/TEN"), json!({})).await;
-    let p2 = api.stock("P-2").await.as_i64().unwrap();
     let (status, id) = api.place(&cart).await;
     assert_eq!(status, OK, "{id}");
     assert_eq!(api.stock("P-2").await, p2 - 4);
@@ -253,8 +253,10 @@ async fn price_rules_and_partial_fulfilment() {
     let mut body = some(&kit, 1);
     body["arguments"] = json!({ "shipping_amount": 99 });
     assert_eq!(api.call("POST", &post("refund"), body.clone()).await.0, BAD, "more shipping than paid");
-    body["arguments"] = json!({ "adjustment_negative": 1 });
-    assert_eq!(api.call("POST", &post("refund"), body.clone()).await.0, BAD);
+    for bad in [json!({ "adjustment_negative": 100000 }), json!({ "adjustment_positive": 100000 }), json!({ "adjustment_negative": -1 })] {
+        body["arguments"] = bad;
+        assert_eq!(api.call("POST", &post("refund"), body.clone()).await.0, BAD);
+    }
     body["arguments"] = json!({ "shipping_amount": 0 });
     let memo = api.ok("POST", &post("refund"), body).await;
     refunded += cents(&api.ok("GET", &format!("/V1/creditmemo/{memo}"), json!({})).await["grand_total"]);
@@ -270,5 +272,4 @@ async fn price_rules_and_partial_fulfilment() {
     assert_eq!(refunded, cents(&order["grand_total"]));
     assert_eq!(api.order(&id).await["status"], "closed");
 
-    let _ = std::fs::remove_file(&db);
 }

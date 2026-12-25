@@ -7,11 +7,16 @@ Port of the Magento Open Source core to Rust, on [Larust](https://larust.dev)
 
 ## Run
 
+    docker compose up -d        # PostgreSQL 16, Redis, Meilisearch, on ports of their own
     cp .env.example .env        # then set ADMIN_TOKEN (openssl rand -hex 32)
     cargo run -- migrate
     cargo run -- db:seed
     cargo run                   # http://127.0.0.1:34187
-    cargo test
+    cargo test                  # needs PostgreSQL; the next line also runs what needs the others
+    ERUST_REDIS_TEST_URL=redis://127.0.0.1:56379 ERUST_MEILISEARCH_TEST_URL=http://127.0.0.1:57700 cargo test
+
+In the background, as needed: `schedule:work` (hourly and minutely jobs),
+`queue:work` (mail), `inventory:work` (marketplaces and expired holds).
 
 ## API (under `/rest`)
 
@@ -38,11 +43,104 @@ Port of the Magento Open Source core to Rust, on [Larust](https://larust.dev)
 | GET | `/V1/invoices/{id}`, `/V1/shipment/{id}`, `/V1/creditmemo/{id}` | admin bearer token |
 | POST; GET, POST, DELETE | `/V1/categories`; `/V1/categories/{id}/products[/{sku}]` | admin bearer token |
 | POST, GET, PUT, DELETE | `/V1/salesRules[/{id}]`, `/V1/catalogRules[/{id}]` | admin bearer token |
+| POST; GET; DELETE | `/V1/cmsBlock`; `/V1/cmsBlock/{identifier}`; `/V1/cmsBlock/{id}` | admin, GET none |
+| GET, POST[, DELETE] | `/V1/variables`, `/V1/urlRewrites[/{id}]`, `/V1/agreements[/{id}]` (no GET) | admin bearer token |
+| GET | `/V1/carts/licence`, `/V1/directory/countries[/{id}]`, `/V1/products/{sku}/links/{type}` | none |
+| POST; DELETE | `/V1/products/{sku}/links`; `.../links/{type}/{linkedSku}` | admin bearer token |
+| POST | `/V1/guest-carts/{cartId}/grouped-items`, `/V1/carts/mine/grouped-items`: `{"sku": "SET", "qty": {"24-MB01": 2}}` | cart id / customer |
+| GET, POST | `.../gift-message`, POST `.../gift-message/{itemId}` under both cart paths | cart id / customer |
+| POST; GET; PUT, DELETE | `/V1/compareLists`; `/V1/compareLists/{id or mine}`; `.../{sku}` | list id / customer |
+| PUT, DELETE | `/V1/products/{sku}/alerts/{price or stock}`; POST `/V1/products/{sku}/send-friend` | customer token |
+| POST; GET | `/V1/contact`; `/V1/contact/messages` | none; admin |
+| GET | `/V1/orders?status=&customer_email=&from=&to=`, `/V1/orders/{id}/statuses`, `.../gift-messages` | admin bearer token |
+| POST | `/V1/orders/{id}/hold`, `.../unhold`; GET, POST `.../comments` | admin bearer token |
+| GET | `/V1/reports/sales`, `/V1/reports/bestsellers` (`?from=&to=`), `/V1/stockItems/lowStock?qty=` | admin bearer token |
+| GET; POST | `/V1/export/products`; `/V1/import/products` (CSV body, all rows or none) | admin bearer token |
 
 `invoice`, `ship` and `refund` take `{"items": [{"order_item_id": 1, "qty": 1}]}`
 and return the new document's id; without `items` they handle everything left.
 A refund includes all remaining shipping unless `arguments.shipping_amount` says
-otherwise (Magento's default too); adjustments are refused.
+otherwise (Magento's default too). `arguments.adjustment_positive` gives extra
+money back, up to what was paid, and `adjustment_negative` keeps a fee, both in
+the base currency; items listed with `qty` 0 only refund the adjustment.
+With `"notify": true` the customer gets a mail; `POST /V1/invoices/{id}/emails`,
+`/V1/shipment/{id}/emails` and `/V1/creditmemo/{id}/emails` send it again.
+`sales_email/{invoice|shipment|creditmemo}/enabled` = 0 turns a kind off.
+
+## Catalog without EAV (`/api/v1`)
+
+Attributes are JSONB on the product, described by a JSON Schema (draft 7) on
+its category. A new line of business is one `POST /api/v1/categories` or one
+`INSERT INTO categories`: no migration and no deployment.
+
+    POST /api/v1/categories
+    {"name": "T-shirts", "attribute_schema": {"required": ["material", "size"],
+      "properties": {"material": {"type": "string"}, "size": {"enum": ["S", "M", "L"]}}}}
+    POST /api/v1/products
+    {"category_id": 4, "name": "Basic Tee", "status": "active", "specs": {"material": "cotton"},
+     "variants": [{"sku": "TEE-S", "barcode": "893...", "base_price": 10, "qty": 5, "variant_options": {"size": "S"}}]}
+
+| Method | Path under `/api/v1` | Auth |
+|---|---|---|
+| GET | `/products?q=&filter[specs.material]=cotton,linen&filter[options.size]=S&facets=options.size&min_price=&max_price=&sort=price:asc&page=&page_size=` | none |
+| POST; GET, PUT | `/products`; `/products/{id}` | admin bearer token |
+| POST, PUT; GET | `/categories[/{id}]`; `/categories/{id}` | admin; none |
+
+- `specs` and `variant_options` are checked together against the schema. A
+  refused product changes nothing. A new schema applies when a product is next saved.
+- Both levels are rows of `products`: the general product is a `configurable`
+  one, its variants are the simple products linked to it, and with one variant
+  and no options both are the same row. So the Magento API, the storefront,
+  carts and POS see the same products; `custom_attributes` reads and writes the
+  same attributes and follows the same schema.
+- `MEILISEARCH_URL` turns on Meilisearch (then run `catalog:reindex` once).
+  Changes wait in `catalog_index_queue` and are sent on save and every minute
+  by `schedule:work`. When it does not answer, PostgreSQL searches, without facets.
+- `cargo test --test catalog_speed_test -- --ignored --nocapture` measures
+  filters on 100,000 SKUs with 15 attributes each.
+
+## Stock and marketplaces (`/api/v1`)
+
+`inventory_levels` has, per product and place, what is `on_hand`, `committed` to
+orders not shipped, `reserved` by carts and kept as `safety_stock`. Shops can
+sell `on_hand - committed - reserved`, online channels that less the safety
+stock. Online channels sell from the place `web`. `inventory_ledger` has every
+change of `on_hand`.
+
+- Choosing how to ship holds a cart's goods for 15 minutes; ordering commits
+  them; shipping takes them off `on_hand`. A sale in a shop does so at once.
+- `qty` in product forms and CSV files is what can still be sold online.
+  Counting goods sets `on_hand`, goods set aside included.
+
+Marketplaces are modules, one file each in `app/Modules/channels/`. To use one:
+
+1. Add it to `MODULES`, e.g. `MODULES=shopee,tiktok`, and fill in its settings
+   from `.env.example`.
+2. Enter `https://{host}/api/v1/channels/{shopee|tiktok|lazada}/webhook` there.
+3. Link each SKU: `POST /api/v1/channels/listings` `{"sku": "TEE-S", "channel":
+   "shopee", "external_item_id": "1", "external_sku_id": "2", "channel_price": 150000}`.
+   Without `channel_price` the price there is left alone.
+4. Keep `cargo run -- inventory:work` running.
+
+| Method | Path under `/api/v1` |
+|---|---|
+| POST | `/channels/{channel}/webhook` (authorized by its signature) |
+| GET, POST; GET | `/channels/listings`; `/channels/orders` (`Erust_Channels::channels`) |
+| GET; GET; PUT | `/inventory/alerts`; `/inventory/levels/{sku}`; `.../safety-stock` (`Erust_Pos::stock`) |
+
+- `demo/start.sh` shows all this with three imitated marketplaces, on a
+  database of its own: http://localhost:34191. Its admin account is in the script.
+- **Not yet tried with the real marketplaces**, only with a local imitation.
+  Try a sandbox shop first.
+- A message only says that an order changed; the order itself is then fetched.
+  It takes from the stock but does not become a sales order here: packing,
+  shipping and returns are done at the marketplace.
+- Stock is sent about 1.5 seconds after a change, all changes in that time as
+  one number. What fails is tried again, then every ten minutes; the listing
+  shows `last_error`.
+- When marketplaces sell more than there is, the order is still recorded, an
+  `OVERSOLD_ALERT` is raised, and goods that arrive go to it first.
+- Messages a marketplace never delivered are not looked for.
 
 ## Price rules
 
@@ -102,6 +200,75 @@ The `Content-Currency` header or the `currency` cookie picks a currency.
 - A cart belongs to one website; accounts are shared by all.
 - With OpenSearch, run `cargo run -- indexer:reindex` after this upgrade.
 
+## Content, links and feeds
+
+- `{{customVar code=...}}` in pages and blocks is replaced by the variable.
+- URL rewrites only lead to local paths. `redirect_type` is 0 (serve the target
+  under this address), 301 or 302.
+- `/sitemap.xml`, `/robots.txt` and `/rss/new` use the store's
+  `web/unsecure/base_url`, else `APP_URL`.
+- Product alerts are mailed once, by `schedule:work` and `queue:work`.
+- `checkout/options/enable_agreements` = 1 makes orders require every manual
+  agreement (`paymentMethod.extension_attributes.agreement_ids`, or the GraphQL
+  input's own `agreement_ids`). `sendfriend/email/enabled` = 1 allows send-friend.
+
+## Virtual and downloadable products
+
+- Neither is shipped. A cart with only these needs an address (for the tax) but
+  no shipping method. Both have a stock quantity like simple products.
+- Upload with `PUT /V1/downloadable-files/{name}` (raw body, up to 100 MB; kept
+  in `storage/downloadable` or `DOWNLOADABLE_DIR`), then
+  `POST /V1/products/{sku}/downloadable-links`
+  `{"link": {"title": "PDF", "link_file": "book.pdf", "number_of_downloads": 3}}`,
+  or `link_url` for a file elsewhere (its address is visible to buyers).
+- Downloads work once invoiced and until refunded. Customers find them at
+  `/account` and `GET /V1/customers/me/downloads`; guests only get the links in
+  the invoice mail, so invoice with `"notify": true`.
+
+## Point of sale
+
+    ADMIN_PASSWORD=... cargo run -- admin:create mai Erust_Pos::sell
+
+Cashiers sign in at `/admin/login` and work at `/pos`; `/pos/manage` has the
+reports, stock and registers. Both are in Vietnamese and English (a button
+switches; the browser's language decides at first). Resources, comma-separated:
+`Erust_Pos::sell`, `::discount` (discounts by hand), `::stock` (receive, move
+and count goods), `::manage` (registers, stock places, reports). `/pos/manage`
+needs `::sell` as well.
+
+To set up a shop, open `/pos/manage`: add a stock place, add a register that
+takes its goods from it, then receive or move goods there. A register on the
+place `web` sells the web shop's own stock.
+
+| Method | Path under `/V1/pos` |
+|---|---|
+| GET, POST; POST | `/registers`; `/registers/{id}/open` |
+| GET | `/me`, `/products?register_id=&q=` (exact SKU or `barcode` attribute first), `/sessions/{id}`, `/sales/{orderId}` |
+| POST | `/sessions/{id}/preview`, `/sales`, `/refunds`, `/cash`, `/close` |
+| GET; POST | `/sales?register_id=&q=` (receipt, phone or email); `/customers?q=`, `/customers` |
+| GET, POST; POST | `/registers/{id}/parked`; `/parked/{id}/take` |
+| GET | `/sessions?register_id=`, `/report?from=&to=` |
+| GET, POST; GET; GET, POST; POST | `/locations`; `/stock?q=`; `/stock/moves`; `/stock/counts` |
+
+- A sale is an order that is invoiced and shipped at once, with the web shop's
+  prices, cart rules and coupons. Tax follows the register's country.
+- The web shop sells only from `web`. The CSV files, low-stock report and stock
+  alerts are about what is left there.
+- Goods taken back go to the shop that takes them back. A refund or cancellation
+  in the office puts them back where they were sold.
+- A discount by hand comes after all price rules, as a percentage or an amount.
+- `request_id` identifies a sale or return: sending it again returns the first
+  receipt instead of selling twice, and is refused if the content differs.
+- Customers can be added with only a phone number; they get no mail. Their
+  account has the address `{phone}@pos.invalid`.
+- Report days and receipt times follow the register's `utc_offset_minutes`,
+  which does not follow daylight saving time.
+- Card and transfer payments are only recorded. No card terminal is contacted.
+- Refunding a sale through `/V1/order/{id}/refund` does not touch the drawer.
+- Receipts are not tax e-invoices.
+- Not included: selling offline. After a lost connection the sale stays on the
+  screen and can be sent again without selling twice.
+
 ## GraphQL
 
 `POST /graphql`, with Magento's names unless noted:
@@ -128,7 +295,7 @@ qualifying for its shipping method, ordering is refused until another is chosen.
 
 Set `MAGENTO_DATABASE_URL` (use a database user with SELECT only), then
 `GET /rest/V1/magento/products[/{sku}]` or `/magento/categories` (`?store_id=0`) with the admin token.
-Open Source schema only; no table prefix. The other routes still use SQLite.
+Open Source schema only; no table prefix. The other routes use PostgreSQL.
 
 With `MAGENTO_ALLOW_WRITES=1` and a user that may write,
 `PUT /rest/V1/magento/products/{sku}?store_id=0` changes `name`, `price`,
@@ -146,8 +313,8 @@ Without that variable the test is skipped.
 ## Differences from Magento
 
 - Flat tables, not EAV; a new database schema (an existing Magento DB is only readable, see above).
-- SQLite only for now (cart ids use `randomblob`).
-- Simple and configurable products, one stock source, integer quantities.
+- PostgreSQL 16 only. A `database.sqlite` of an earlier version is not imported.
+- Simple and configurable products, integer quantities.
   Configurable options use attribute codes as `option_id` (Magento uses
   numeric ids). Set variant attributes with `custom_attributes`.
 - Bundles have no optional selections; the price is computed in the cart, while
@@ -159,6 +326,37 @@ Without that variable the test is skipped.
 - A static `ADMIN_TOKEN` also works (full access). Create accounts with
   `ADMIN_PASSWORD=... cargo run -- admin:create <name> [resource,resource]`.
 - Response bodies carry a subset of Magento's fields.
+
+
+## Admin app
+
+`admin/` is a React app (Ant Design Pro) that erust serves at `/admin`. Build it once per release; the server itself needs no Node:
+
+    cd admin && npm ci && npm run build      # into public/assets/admin
+
+`npm run dev` serves it with live reload. Screens follow the account's ACL resources; `Magento_Theme::theme` opens the theme editor.
+
+## Themes
+
+A theme is a folder in `themes/`. Changes to its files show within about a second, without building erust.
+
+| In the folder | |
+|---|---|
+| `theme.json` | `title`, `version`, `parent`, `default_locale`, `settings` (groups of fields the shop owner may change), `defaults` (a child's own values), `pages` (their sections) |
+| `layout.html`, `partials/`, `templates/` | [MiniJinja](https://docs.rs/minijinja) templates, one in `templates/` per page: home, category, search, product, cart, checkout, success, signin, account, page, store, subscribed, missing |
+| `sections/{type}.html` + `.json` | A block for `pages`: its label, fields, and `data` (`products`, `related` or `categories`) |
+| `locales/{lang}.json` | Texts for `t("cart.title")`; `errors` translates messages of the shop's rules, `*` stands for a part |
+| `assets/` | Served at `/theme/{name}/...`; link them with `asset("theme.css")` |
+
+Field types: `text`, `textarea`, `number`, `color`, `select`, `checkbox`, `url`, `image`, `category`, `list` (with `fields`).
+
+To make one, start a child and copy in only the files to change; `themes/dark` changes nothing but colours:
+
+    { "title": "Mine", "version": "1.0.0", "parent": "default" }
+
+Styles are Tailwind CSS: `cd themes && npm ci && npm run build` writes `assets/theme.css` for each theme with a `src/theme.css` (needed only after using new classes).
+
+Theme files are code: install only those you trust. In the admin, **Giao diện** edits a draft that only its preview shows, until it is published. The language is `general/locale/code`, else the theme's own.
 
 ## Not ported
 
@@ -177,21 +375,36 @@ Without that variable the test is skipped.
 | SalesRule | partial: four actions, coupons, usage limits (seeded `H20`) |
 | Tax | partial: one rate per country |
 | CatalogRule | partial: four actions, SKU and category conditions |
-| Invoice, Shipment | partial: per item, tracking numbers; no PDF or email |
-| Creditmemo | partial: per item, offline; no adjustments |
+| Invoice, Shipment | partial: per item, tracking numbers, email; no PDF |
+| Creditmemo | partial: per item, offline, adjustments, email |
 | Cron | partial: expired tokens, idle carts (`cargo run -- schedule:work`) |
-| Search | partial: SQLite full-text index, updated on save (`/V1/search`, GraphQL) |
-| OpenSearch | partial: product search, `cargo run -- indexer:reindex`, FTS fallback |
-| CMS pages | partial: plain text, `/V1/cmsPage`, `/page/{identifier}` |
+| Search | partial: PostgreSQL full-text index, updated on save (`/V1/search`, GraphQL) |
+| OpenSearch | partial: product search, `cargo run -- indexer:reindex`, PostgreSQL fallback |
+| CMS pages, blocks, Variable | partial: plain text, variables; no widgets or page builder |
+| UrlRewrite | partial: managed by hand; none are generated from names |
+| Grouped products, product links | partial: REST and product page; links are not shown on pages |
+| Compare list, ProductAlert, SendFriend, Contact | partial: API only |
+| CheckoutAgreements, GiftMessage | partial: agreements at checkout, gift messages API only |
+| Sales order tools | partial: search, hold, comments |
+| Reports | partial: sales by day, bestsellers, low stock |
+| ImportExport | partial: product CSV with six columns |
+| Sitemap, Robots, Rss | partial: generated on request, new products feed |
+| Directory countries | partial: 40 countries, no regions |
+| Downloadable and virtual products | partial: no separately priced links or file samples |
+| Shopee, TikTok Shop, Lazada (erust's own) | stock, prices and orders (above); not yet tried with the real ones |
+| Point of sale (erust's own) | registers, sessions, sales, returns, discounts, parked sales, customers, stock per shop, reports (above) |
+| Inventory (MSI) | partial: places, reservations, safety stock (above); the web sells from one place |
+| Swatches, Weee, Msrp, Vault, Persistent, Multishipping, Captcha, TwoFactorAuth, LoginAsCustomer, media gallery, async/bulk API | not started |
+| Adobe Commerce modules (Rma, Reward, GiftCard, Staging, ...) | not started |
 | Review, Wishlist, Newsletter | partial: API only, erust paths |
 | Address book, password reset | partial: API only |
-| Transactional email | partial: order confirmation, password reset (`cargo run -- queue:work`) |
+| Transactional email | partial: order confirmation, invoice, shipment, refund, password reset (`cargo run -- queue:work`) |
 | Other indexers | partial: catalog rule prices; category products is a live view |
 | GraphQL | partial (above) |
 | Storefront | partial: catalog, search, product, cart, checkout pages |
-| Admin UI | partial: `/admin/login`, orders, products |
+| Admin UI | `/admin`: orders, catalogue, stock, channels, promotions, customers, tills, themes, settings |
 | Customer account pages | partial: register, sign-in, order history |
-| Themes | partial: `THEME=default\|dark` swaps the stylesheet; no template overrides |
+| Themes | `themes/`: templates, sections, translations, child themes, editor with preview; no product pictures yet |
 | Module/plugin system | partial: compiled-in hooks enabled by `MODULES` (`app/Modules/`) |
 | Cache | partial: TTL cache for Magento reads (`MAGENTO_CACHE_SECONDS`, `/V1/cache/flush`) |
 | Reading a Magento MySQL database | products and categories |

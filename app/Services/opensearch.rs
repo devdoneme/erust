@@ -1,5 +1,5 @@
 //! Optional OpenSearch backend (Magento's search engine). Used when
-//! `OPENSEARCH_URL` is set; search falls back to SQLite FTS if it fails.
+//! `OPENSEARCH_URL` is set; search falls back to PostgreSQL if it fails.
 use std::time::Duration;
 
 use larust_support::orm::{pool, sqlx};
@@ -11,7 +11,7 @@ use super::{ApiError, ApiResult};
 type Document = (i64, i64, String, String, i64, String);
 
 const DOCUMENTS: &str = "SELECT p.store_id, p.id, p.sku, p.name, p.status, \
-    COALESCE((SELECT group_concat(a.value, ' ') FROM product_attributes a WHERE a.product_id = p.id), '') \
+    COALESCE((SELECT string_agg(a.value, ' ') FROM product_attributes a WHERE a.product_id = p.id), '') \
     FROM store_products p JOIN stores s ON s.id = p.store_id AND s.id > 0";
 
 fn base() -> Option<String> {
@@ -91,7 +91,7 @@ async fn send_store(base: &str, store: i64) -> ApiResult<usize> {
     let mut after = 0;
     loop {
         let batch: Vec<Document> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{DOCUMENTS} WHERE p.store_id = ? AND p.id > ? ORDER BY p.id LIMIT 500"
+            "{DOCUMENTS} WHERE p.store_id = $1 AND p.id > $2 ORDER BY p.id LIMIT 500"
         )))
         .bind(store)
         .bind(after)
@@ -118,13 +118,13 @@ pub async fn index_product(sku: &str) {
     let Some(base) = base() else { return };
     let result = async {
         let documents: Vec<Document> =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!("{DOCUMENTS} WHERE p.sku = ?")))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("{DOCUMENTS} WHERE p.sku = $1")))
                 .bind(sku)
                 .fetch_all(pool()?)
                 .await?;
         // Store views the product was taken out of.
         let gone: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT s.id, p.id FROM products p CROSS JOIN stores s WHERE p.sku = ? AND s.id > 0 \
+            "SELECT s.id, p.id FROM products p CROSS JOIN stores s WHERE p.sku = $1 AND s.id > 0 \
              AND NOT EXISTS (SELECT 1 FROM product_websites w WHERE w.product_id = p.id AND w.website_id = s.website_id)",
         )
         .bind(sku)

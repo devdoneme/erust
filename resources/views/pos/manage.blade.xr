@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Shop management</title>
+    <link rel="stylesheet" href="/pos/assets/pos.css">
+</head>
+<body data-csrf="{{ csrf_token }}">
+    <header>
+        <strong data-t>Shop management</strong>
+        <button id="to-reports" data-t hidden>Reports</button>
+        <button id="to-stock" data-t hidden>Stock</button>
+        <button id="to-registers" data-t hidden>Registers</button>
+        <a href="/pos" data-t>Point of sale</a>
+        <button id="lang"></button>
+    </header>
+    <p id="message" role="status"></p>
+    <main>
+        <section id="reports" hidden>
+            <form id="period" class="card">
+                <div class="pair">
+                    <label><span data-t>From</span> <input id="from" type="date" required></label>
+                    <label><span data-t>To</span> <input id="to" type="date" required></label>
+                </div>
+                <button data-t>Show</button>
+            </form>
+            <div id="report"></div>
+        </section>
+
+        <section id="stock" hidden>
+            <form id="stock-find" class="card">
+                <label><span data-t>Search products</span> <input id="stock-q" autocomplete="off"></label>
+                <button data-t>Find</button>
+            </form>
+            <div id="stock-list"></div>
+            <form id="move" class="card">
+                <h2 data-t>Receive or move goods</h2>
+                <div class="pair">
+                    <label><span data-t>SKU</span> <input id="move-sku" required autocomplete="off"></label>
+                    <label><span data-t>Quantity</span> <input id="move-qty" type="number" min="1" required></label>
+                    <label><span data-t>From place</span> <select id="move-from"></select></label>
+                    <label><span data-t>To place</span> <select id="move-to"></select></label>
+                </div>
+                <label><span data-t>Reason</span> <input id="move-reason" required></label>
+                <button data-t>Save</button>
+            </form>
+            <form id="count" class="card">
+                <h2 data-t>Stock count</h2>
+                <div class="pair">
+                    <label><span data-t>SKU</span> <input id="count-sku" required autocomplete="off"></label>
+                    <label><span data-t>Counted quantity</span> <input id="count-qty" type="number" min="0" required></label>
+                </div>
+                <label><span data-t>Place</span> <select id="count-place"></select></label>
+                <label><span data-t>Reason</span> <input id="count-reason" required></label>
+                <button data-t>Save</button>
+            </form>
+            <div id="stock-moves"></div>
+        </section>
+
+        <section id="registers" hidden>
+            <div id="place-list"></div>
+            <form id="place" class="card">
+                <h2 data-t>Add or rename a place</h2>
+                <div class="pair">
+                    <label><span data-t>Code</span> <input id="place-code" required></label>
+                    <label><span data-t>Name</span> <input id="place-name" required></label>
+                </div>
+                <button data-t>Save</button>
+            </form>
+            <div id="register-list"></div>
+            <form id="register" class="card">
+                <h2 data-t>Add or change a register</h2>
+                <div class="pair">
+                    <label><span data-t>Code</span> <input id="r-code" required></label>
+                    <label><span data-t>Name</span> <input id="r-name" required></label>
+                    <label><span data-t>Store view code</span> <input id="r-store" value="default" required></label>
+                    <label><span data-t>Country code</span> <input id="r-country" value="VN" maxlength="2" required></label>
+                    <label><span data-t>Goods come from</span> <select id="r-place"></select></label>
+                    <label><span data-t>Minutes ahead of UTC</span> <input id="r-offset" type="number" required></label>
+                </div>
+                <label><span data-t>Address</span> <input id="r-address"></label>
+                <label><span data-t>Phone</span> <input id="r-phone"></label>
+                <label><span data-t>Text at the end of the receipt</span> <input id="r-footer"></label>
+                <label><input id="r-active" type="checkbox" checked> <span data-t>Active</span></label>
+                <button data-t>Save</button>
+            </form>
+        </section>
+    </main>
+    <script type="module" src="/pos/assets/manage.js"></script>
+</body>
+</html>

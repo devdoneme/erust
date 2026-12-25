@@ -125,7 +125,7 @@ impl Rate {
 
 /// The most specific row wins, then the highest order value reached.
 const TABLE_RATE: &str = "SELECT price_cents FROM shipping_tablerates \
-    WHERE country_id IN (?, '*') AND postcode IN (?, '*') AND min_subtotal_cents <= ? \
+    WHERE country_id IN ($1, '*') AND postcode IN ($2, '*') AND min_subtotal_cents <= $3 \
     ORDER BY country_id = '*', postcode = '*', min_subtotal_cents DESC LIMIT 1";
 
 /// Rates for goods worth `value` after discount, going to `country`.

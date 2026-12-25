@@ -1,6 +1,7 @@
 //! erust's counterpart of Magento modules and plugins. A module implements the
 //! hooks it needs and is enabled by name in `MODULES` (like app/etc/config.php).
 //! Modules are compiled in: there is no runtime loading or interception.
+pub mod channels;
 mod free_shipping;
 mod max_qty;
 mod order_log;
@@ -41,7 +42,7 @@ pub fn enabled() -> impl Iterator<Item = &'static dyn Module> {
 
 /// A misspelt module name should stop the boot, not silently do nothing.
 pub fn validate() -> Result<(), larust_support::AppError> {
-    match names().iter().find(|n| !ALL.iter().any(|m| m.name() == n.as_str())) {
+    match names().iter().find(|n| !ALL.iter().any(|m| m.name() == n.as_str()) && !channels::is_known(n)) {
         Some(unknown) => Err(larust_support::AppError::Config(
             format!("unknown module in MODULES: {unknown}").into(),
         )),

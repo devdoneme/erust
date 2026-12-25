@@ -1,3 +1,5 @@
+mod support;
+
 use larust_support::axum::body::{to_bytes, Body};
 use larust_support::axum::http::Request;
 use larust_support::axum::Router;
@@ -18,10 +20,7 @@ async fn run(app: &Router, query: &str) -> Value {
 
 #[tokio::test]
 async fn storefront_queries_and_cart() {
-    let db = std::env::temp_dir().join(format!("erust-gql-{}.sqlite", std::process::id()));
-    let _ = std::fs::remove_file(&db);
-    std::env::set_var("DB_CONNECTION", "sqlite");
-    std::env::set_var("DB_DATABASE", &db);
+    support::database("graphql").await;
     erust::connect_database().await.unwrap();
     larust_support::orm::migrate(&erust::paths().migrations()).await.unwrap();
     erust::seeders::run().await.unwrap();
@@ -52,5 +51,4 @@ async fn storefront_queries_and_cart() {
     let refused = run(&app, &format!("mutation {{ {flood} }}")).await;
     assert!(refused["errors"].is_array(), "{refused}");
 
-    let _ = std::fs::remove_file(&db);
 }

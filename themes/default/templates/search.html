@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("list.results", q=q) if q else t("nav.all") }} – {% endblock %}
+{% block head %}<meta name="robots" content="noindex,follow">{% endblock %}
+{% block main %}
+<div class="mx-auto max-w-6xl px-4 py-8">
+    <h1 class="mb-6 text-2xl font-bold">{{ t("list.results", q=q) if q else t("nav.all") }}</h1>
+    {% include "partials/list.html" %}
+</div>
+{% endblock %}

@@ -2,15 +2,16 @@
 //! (Magento stores HTML).
 use larust_http::axum::extract::Path;
 use larust_http::axum::http::HeaderMap;
-use larust_http::axum::response::{IntoResponse, Response};
+use larust_http::axum::response::Response;
 use larust_http::axum::Json;
+use larust_http::session::Session;
 use larust_support::orm::{pool, sqlx};
 use larust_support::serde_json::{json, Value};
-use larust_support::view;
 use serde::Deserialize;
 
+use crate::controllers::theme_controller as theme;
 use crate::middleware::admin::authorize;
-use crate::services::{store, ApiError, ApiResult};
+use crate::services::{content, store, ApiError, ApiResult};
 
 #[derive(Deserialize)]
 pub struct Save {
@@ -35,7 +36,7 @@ pub async fn save(headers: HeaderMap, Json(body): Json<Save>) -> ApiResult<Json<
         return Err(ApiError::bad_request("A title and an identifier of letters, digits, - or _ are required."));
     }
     sqlx::query(
-        "INSERT INTO cms_pages (identifier, title, content, is_active, store_id) VALUES (?, ?, ?, ?, ?) \
+        "INSERT INTO cms_pages (identifier, title, content, is_active, store_id) VALUES ($1, $2, $3, $4, $5) \
          ON CONFLICT (identifier, store_id) DO UPDATE SET title = excluded.title, \
          content = excluded.content, is_active = excluded.is_active",
     )
@@ -50,8 +51,8 @@ pub async fn save(headers: HeaderMap, Json(body): Json<Save>) -> ApiResult<Json<
 }
 
 async fn find(identifier: &str) -> ApiResult<(String, String)> {
-    sqlx::query_as("SELECT title, content FROM cms_pages WHERE identifier = ? AND is_active = 1 \
-         AND store_id IN (0, ?) ORDER BY store_id DESC LIMIT 1")
+    sqlx::query_as("SELECT title, content FROM cms_pages WHERE identifier = $1 AND is_active = 1 \
+         AND store_id IN (0, $2) ORDER BY store_id DESC LIMIT 1")
         .bind(identifier)
         .bind(store::current().await?.id)
         .fetch_optional(pool()?)
@@ -61,10 +62,17 @@ async fn find(identifier: &str) -> ApiResult<(String, String)> {
 
 pub async fn show(Path(identifier): Path<String>) -> ApiResult<Json<Value>> {
     let (title, content) = find(&identifier).await?;
+    let content = content::render(&content).await?;
     Ok(Json(json!({ "identifier": identifier, "title": title, "content": content })))
 }
 
-pub async fn page(Path(identifier): Path<String>) -> ApiResult<Response> {
-    let (title, content) = find(&identifier).await?;
-    Ok(view!("shop.page", { title, content }).into_response())
+async fn shown(session: &Session, identifier: &str) -> ApiResult<Response> {
+    let (title, content) = find(identifier).await?;
+    let content = content::render(&content).await?;
+    theme::page(session, "page", json!({ "title": title, "content": content })).await
+}
+
+pub async fn page(session: Session, Path(identifier): Path<String>) -> ApiResult<Response> {
+    let result = shown(&session, &identifier).await;
+    theme::or_missing(&session, result).await
 }

@@ -57,31 +57,13 @@ pub fn paths() -> larust_core::AppPaths {
 }
 
 pub async fn connect_database() -> Result<(), larust_core::AppError> {
-    larust_support::orm::connect(&database_url()?).await
-}
-
-/// Resolves `config/database.rs`'s active connection to the URL
-/// `larust_support::orm::connect()` needs - with one extra step
-/// `ConnectionConfig::to_url()` itself can't do: a *relative* sqlite path
-/// (`config/database.rs`'s own default, `database/database.sqlite`) needs
-/// resolving against this app's own root ([`paths`]), not the process's
-/// current working directory, so `xr dev`/`cargo run` behave identically
-/// regardless of where they're invoked from. An absolute path or
-/// `:memory:` is left untouched.
-fn database_url() -> Result<String, larust_core::AppError> {
-    let url = config::database::config().default_connection_url()?;
-    let relative_sqlite_path = url
-        .strip_prefix("sqlite://")
-        .filter(|path| !path.starts_with('/') && !path.starts_with(":memory:"))
-        .map(str::to_string);
-
-    Ok(match relative_sqlite_path {
-        Some(relative) => {
-            let path = paths().join(relative);
-            format!("sqlite:///{}", path.to_string_lossy().replace('\\', "/"))
-        }
-        None => url,
-    })
+    let mut url = config::database::config().default_connection_url()?;
+    if url.starts_with("postgres:") {
+        // The price views are nested deeply enough for PostgreSQL to compile
+        // each query, which takes a second for what then runs in 1 ms.
+        url.push_str("?options[jit]=off");
+    }
+    larust_support::orm::connect(&url).await
 }
 
 /// The app's configured HTTP port (`APP_PORT`, default 34187) - reads the
@@ -133,6 +115,9 @@ pub fn router(app: &larust_core::Application) -> larust_http::Router {
 
     routes::web::routes()
         .merge(&app.config().api_prefix, routes::api::routes())
+        .merge("/api/v1", routes::api::catalog().middleware(larust_http::throttle::per_minute(600)))
+        .merge("/api/v1", routes::api::channels())
+        .merge("/api/v1", routes::api::lists().middleware(larust_http::throttle::per_minute(600)))
         .merge("", routes::graphql::routes())
 }
 
@@ -153,7 +138,7 @@ pub async fn serve() -> Result<(), larust_core::AppError> {
 /// view of each request. Needs the database.
 pub async fn http(app: &larust_core::Application) -> Result<larust_http::axum::Router, larust_core::AppError> {
     use larust_http::axum::{extract::Request, response::IntoResponse};
-    let files = tower_http::services::ServeDir::new(paths().public()).not_found_service(tower::service_fn(
+    let files = tower_http::services::ServeDir::new(paths().public()).precompressed_gzip().not_found_service(tower::service_fn(
         |_: Request| async { Ok::<_, std::convert::Infallible>(larust_core::AppError::NotFound.into_response()) },
     ));
     let route = router(app)

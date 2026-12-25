@@ -1,21 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>erust admin</title>
     <style>
-        body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 0 auto; padding: 1rem; }
-        nav a { margin-right: 1rem; }
-        table { border-collapse: collapse; width: 100%; }
-        td, th { border-bottom: 1px solid #ddd; padding: .4rem; text-align: left; }
-        td form { display: inline; }
-        .error { color: #b00020; }
-        label { display: block; margin: .5rem 0; }
+        * { box-sizing: border-box; }
+        body { font: 14px/1.6 system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 1rem; background: #f0f2f5; color: #1f1f1f; }
+        main { width: 100%; max-width: 360px; background: #fff; padding: 2rem; border-radius: 8px; box-shadow: 0 1px 2px #0001, 0 4px 16px #0000000f; }
+        h1 { font-size: 1.4rem; margin: 0 0 1.5rem; text-align: center; }
+        label { display: block; margin-bottom: 1rem; }
+        input { width: 100%; padding: .5rem .7rem; margin-top: .25rem; font: inherit; border: 1px solid #d9d9d9; border-radius: 6px; }
+        input:focus { outline: 2px solid #1677ff40; border-color: #1677ff; }
+        button { width: 100%; padding: .55rem; font: inherit; color: #fff; background: #1677ff; border: 0; border-radius: 6px; cursor: pointer; }
+        button:hover { background: #0958d9; }
+        .error { color: #cf1322; }
     </style>
 </head>
 <body>
-    <nav><a href="/admin/orders">Orders</a> <a href="/admin/products">Products</a></nav>
     @yield('content')
 </body>
 </html>

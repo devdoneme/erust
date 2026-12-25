@@ -1,0 +1,47 @@
+{% if settings.notice %}
+<p class="bg-brand px-4 py-2 text-center text-sm text-on-brand">
+    {% if settings.notice_link %}<a href="{{ settings.notice_link }}" class="underline underline-offset-2">{{ settings.notice }}</a>{% else %}{{ settings.notice }}{% endif %}
+</p>
+{% endif %}
+<header class="sticky top-0 z-30 border-b border-ink/10 bg-paper" x-data="{ open: false }" @keydown.escape="open = false">
+    <div class="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3">
+        <button type="button" class="icon-button lg:hidden" @click="open = !open" :aria-expanded="open" aria-controls="menu" aria-label="{{ t('nav.menu') }}">
+            <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <a href="/" class="min-w-0 shrink-0 truncate text-lg font-bold">
+            {% if settings.logo %}<img src="{{ settings.logo }}" alt="{{ shop.name }}" class="h-9 w-auto">{% else %}{{ shop.name }}{% endif %}
+        </a>
+        <form method="get" action="/search" role="search" class="ml-auto hidden max-w-sm flex-1 sm:block">
+            <input type="search" name="q" value="{{ q|default('') }}" placeholder="{{ t('nav.search') }}" aria-label="{{ t('nav.search') }}" class="field w-full">
+        </form>
+        <nav class="ml-auto flex items-center gap-1 sm:ml-0" aria-label="{{ t('nav.yours') }}">
+            <a href="/account" class="icon-button" aria-label="{{ t('nav.account') }}">
+                <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+            </a>
+            <a href="/cart" class="icon-button relative" aria-label="{{ t('nav.cart', count=cart_count) }}">
+                <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-1 12H6L5 8Z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></svg>
+                {% if cart_count %}<span class="absolute top-0.5 right-0 grid h-5 min-w-5 place-items-center rounded-full bg-brand px-1 text-xs font-semibold text-on-brand">{{ cart_count }}</span>{% endif %}
+            </a>
+        </nav>
+    </div>
+    <div class="mx-auto max-w-6xl px-4 pb-3 sm:hidden">
+        <form method="get" action="/search" role="search">
+            <input type="search" name="q" value="{{ q|default('') }}" placeholder="{{ t('nav.search') }}" aria-label="{{ t('nav.search') }}" class="field w-full">
+        </form>
+    </div>
+    <nav id="menu" class="menu border-t border-ink/10 lg:block" :class="{ 'is-open': open }" aria-label="{{ t('nav.categories') }}">
+        <ul class="mx-auto max-w-6xl px-4 py-2 lg:flex lg:flex-wrap lg:gap-x-6">
+            <li><a href="/search" class="block py-2 font-medium hover:text-brand">{{ t("nav.all") }}</a></li>
+            {% for category in categories %}
+                <li class="group relative">
+                    <a href="{{ category.url }}" class="block py-2 hover:text-brand">{{ category.name }}</a>
+                    {% if category.children %}
+                        <ul class="submenu pl-4 lg:pl-0">
+                            {% for child in category.children %}<li><a href="{{ child.url }}" class="block py-2 text-sm hover:text-brand">{{ child.name }}</a></li>{% endfor %}
+                        </ul>
+                    {% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+    </nav>
+</header>

@@ -1,0 +1,74 @@
+{% extends "layout.html" %}
+{% block title %}{{ product.name }} – {% endblock %}
+{% block head %}{% if shop.url %}<link rel="canonical" href="{{ shop.url }}{{ product.url }}">{% endif %}{% endblock %}
+{% block main %}
+<div class="mx-auto max-w-6xl px-4 py-8">
+    <nav class="mb-5 text-sm text-ink/70" aria-label="{{ t('nav.path') }}">
+        <a href="/" class="link">{{ t("nav.home") }}</a> /
+        {% if product.category %}<a href="{{ product.category.url }}" class="link">{{ product.category.name }}</a> /{% endif %}
+        {{ product.name }}
+    </nav>
+    <div class="grid gap-8 md:grid-cols-2 lg:gap-12">
+        <div>{% include "partials/picture.html" %}</div>
+        <div>
+            <h1 class="text-2xl font-bold sm:text-3xl">{{ product.name }}</h1>
+            {% if reviews.count %}<p class="mt-2 text-sm"><span class="text-brand" aria-hidden="true">★</span> {{ t("review.average", average=reviews.average, count=reviews.count) }}</p>{% endif %}
+            {% include "partials/error.html" %}
+            {% if product.type == "configurable" %}
+                {% include "partials/variants.html" %}
+            {% elif product.type == "grouped" %}
+                <ul class="mt-6 divide-y divide-ink/10 border-y border-ink/10">
+                    {% for choice in choices %}
+                        <li class="flex flex-wrap items-center gap-3 py-4">
+                            <p class="min-w-40 flex-1"><a href="{{ choice.url }}" class="link">{{ choice.name }}</a><br><span class="font-semibold">{{ choice.price }}</span></p>
+                            <form method="post" action="/cart/add" class="flex gap-2">
+                                {% include "partials/csrf.html" %}
+                                <input type="hidden" name="product_id" value="{{ product.id }}">
+                                <input type="hidden" name="sku" value="{{ choice.sku }}">
+                                <input type="number" name="qty" value="1" min="1" max="10000" aria-label="{{ t('product.qty') }}" class="field w-20">
+                                <button class="button" {{ 'disabled' if choice.sold_out }}>{{ t("product.sold_out") if choice.sold_out else t("product.add") }}</button>
+                            </form>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <div class="mt-4 text-2xl">{% include "partials/price.html" %}</div>
+                <form method="post" action="/cart/add" class="mt-6 flex gap-3">
+                    {% include "partials/csrf.html" %}
+                    <input type="hidden" name="product_id" value="{{ product.id }}">
+                    <input type="hidden" name="sku" value="{{ product.sku }}">
+                    <input type="number" name="qty" value="1" min="1" max="10000" aria-label="{{ t('product.qty') }}" class="field w-20">
+                    <button class="button flex-1" {{ 'disabled' if product.sold_out }}>{{ t("product.sold_out") if product.sold_out else t("product.add") }}</button>
+                </form>
+            {% endif %}
+            {% if product.type != "configurable" %}<p class="mt-4 text-sm text-ink/70">{{ t("product.sku") }}: {{ product.sku }}</p>{% endif %}
+            {% if product.specs %}
+                <h2 class="mt-8 mb-2 font-semibold">{{ t("product.specs") }}</h2>
+                <dl class="divide-y divide-ink/10 text-sm">
+                    {% for spec in product.specs %}
+                        <div class="grid grid-cols-[2fr_3fr] gap-4 py-2">
+                            <dt class="text-ink/70">{{ spec.label }}</dt>
+                            <dd>{% if spec.value is boolean %}{{ t("value.true") if spec.value else t("value.false") }}{% else %}{{ spec.value }}{% endif %}</dd>
+                        </div>
+                    {% endfor %}
+                </dl>
+            {% endif %}
+        </div>
+    </div>
+    {% if reviews.count %}
+        <section class="mt-12 max-w-3xl">
+            <h2 class="mb-4 text-xl font-bold">{{ t("review.title") }}</h2>
+            <ul class="space-y-5">
+                {% for review in reviews["items"] %}
+                    <li>
+                        <p class="font-semibold">{{ review.title }}</p>
+                        <p class="text-sm text-ink/70"><span aria-label="{{ t('review.stars', count=review.rating) }}">{{ "★" * review.rating }}</span> {{ review.nickname }}</p>
+                        <p class="mt-1 whitespace-pre-line">{{ review.detail }}</p>
+                    </li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endif %}
+</div>
+{{ sections }}
+{% endblock %}

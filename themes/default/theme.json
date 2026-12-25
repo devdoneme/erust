@@ -1,0 +1,37 @@
+{
+  "title": "Mặc định",
+  "version": "1.0.0",
+  "default_locale": "vi",
+  "settings": [
+    { "label": "Màu sắc", "fields": [
+      { "id": "brand", "type": "color", "label": "Màu chính", "default": "#b4342d" },
+      { "id": "on_brand", "type": "color", "label": "Chữ trên màu chính", "default": "#ffffff" },
+      { "id": "paper", "type": "color", "label": "Nền trang", "default": "#ffffff" },
+      { "id": "ink", "type": "color", "label": "Chữ", "default": "#1c1917" }
+    ] },
+    { "label": "Kiểu dáng", "fields": [
+      { "id": "font", "type": "select", "label": "Phông chữ", "default": "sans", "options": [
+        { "value": "sans", "label": "Không chân" }, { "value": "serif", "label": "Có chân" } ] },
+      { "id": "corners", "type": "select", "label": "Góc", "default": "soft", "options": [
+        { "value": "square", "label": "Vuông" }, { "value": "soft", "label": "Bo nhẹ" }, { "value": "round", "label": "Bo tròn" } ] }
+    ] },
+    { "label": "Đầu trang", "fields": [
+      { "id": "logo", "type": "image", "label": "Logo (địa chỉ ảnh)", "default": "" },
+      { "id": "notice", "type": "text", "label": "Dòng thông báo", "default": "" },
+      { "id": "notice_link", "type": "url", "label": "Liên kết của thông báo", "default": "" }
+    ] },
+    { "label": "Cuối trang", "fields": [
+      { "id": "about", "type": "textarea", "label": "Giới thiệu ngắn", "default": "" },
+      { "id": "address", "type": "text", "label": "Địa chỉ", "default": "" },
+      { "id": "phone", "type": "text", "label": "Điện thoại", "default": "" },
+      { "id": "email", "type": "text", "label": "Email", "default": "" },
+      { "id": "links", "type": "list", "label": "Liên kết", "default": [], "fields": [
+        { "id": "label", "type": "text", "label": "Tên" }, { "id": "url", "type": "url", "label": "Địa chỉ" } ] }
+    ] }
+  ],
+  "pages": {
+    "home": { "label": "Trang chủ", "sections": [
+      { "type": "banner" }, { "type": "categories" }, { "type": "products" }, { "type": "features" }, { "type": "newsletter" } ] },
+    "product": { "label": "Trang sản phẩm (phần dưới)", "sections": [ { "type": "related" } ] }
+  }
+}

@@ -1,3 +1,5 @@
+mod support;
+
 use erust::services::emails::{OrderConfirmation, PasswordReset};
 use larust_support::axum::body::{to_bytes, Body};
 use larust_support::axum::http::{Request, StatusCode};
@@ -29,10 +31,7 @@ async fn register(app: &Router, email: &str) -> String {
 
 #[tokio::test]
 async fn addresses_password_reset_and_order_mail() {
-    let db = std::env::temp_dir().join(format!("erust-mail-{}.sqlite", std::process::id()));
-    let _ = std::fs::remove_file(&db);
-    std::env::set_var("DB_CONNECTION", "sqlite");
-    std::env::set_var("DB_DATABASE", &db);
+    support::database("account_mail").await;
     erust::connect_database().await.unwrap();
     larust_support::orm::migrate(&erust::paths().migrations()).await.unwrap();
     erust::seeders::run().await.unwrap();
@@ -85,5 +84,4 @@ async fn addresses_password_reset_and_order_mail() {
     larust_testing::assert_sent::<OrderConfirmation>(|sent| {
         sent.to.contains(&"buyer@example.com".to_string()) && sent.html_body.contains("$39.00")
     });
-    let _ = std::fs::remove_file(&db);
 }

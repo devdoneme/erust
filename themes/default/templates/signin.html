@@ -1,0 +1,27 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("account.signin") }} – {% endblock %}
+{% block main %}
+<div class="mx-auto max-w-4xl px-4 py-8">
+    {% include "partials/error.html" %}
+    <div class="grid gap-10 md:grid-cols-2">
+        <form method="post" action="/account/login" class="space-y-4">
+            <h1 class="text-2xl font-bold">{{ t("account.signin") }}</h1>
+            {% include "partials/csrf.html" %}
+            <label class="block">{{ t("form.email") }}<input type="email" name="email" value="{{ '' if form.register else form.email }}" required autocomplete="email" class="field w-full"></label>
+            <label class="block">{{ t("form.password") }}<input type="password" name="password" required autocomplete="current-password" class="field w-full"></label>
+            <button class="button w-full">{{ t("account.signin") }}</button>
+        </form>
+        <form method="post" action="/account/register" class="space-y-4">
+            <h2 class="text-2xl font-bold">{{ t("account.create") }}</h2>
+            {% include "partials/csrf.html" %}
+            <div class="grid grid-cols-2 gap-4">
+                <label>{{ t("form.lastname") }}<input name="lastname" value="{{ form.lastname }}" required autocomplete="family-name" class="field w-full"></label>
+                <label>{{ t("form.firstname") }}<input name="firstname" value="{{ form.firstname }}" required autocomplete="given-name" class="field w-full"></label>
+            </div>
+            <label class="block">{{ t("form.email") }}<input type="email" name="email" value="{{ form.email if form.register }}" required autocomplete="email" class="field w-full"></label>
+            <label class="block">{{ t("form.new_password") }}<input type="password" name="password" required minlength="8" autocomplete="new-password" class="field w-full"></label>
+            <button class="button w-full">{{ t("account.register") }}</button>
+        </form>
+    </div>
+</div>
+{% endblock %}

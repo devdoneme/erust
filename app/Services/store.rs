@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use larust_http::axum::extract::Request;
-use larust_http::axum::http::{header, HeaderMap, Uri};
-use larust_http::axum::response::{IntoResponse, Response};
+use larust_http::axum::http::{header, HeaderMap, Method, Uri};
+use larust_http::axum::response::{IntoResponse, Redirect, Response};
 use larust_http::axum::Router;
 use larust_support::orm::{pool, sqlx};
 use tower::ServiceExt;
@@ -51,6 +51,20 @@ impl Store {
     /// A setting holding an amount in the base currency.
     pub fn config_cents(&self, path: &str) -> Option<i64> {
         self.config(path)?.parse::<f64>().ok().map(|v| (v * 100.0).round() as i64)
+    }
+
+    /// The store's own web address, without a trailing slash.
+    pub fn base_url(&self) -> String {
+        let url = self
+            .config("web/unsecure/base_url")
+            .map(str::to_string)
+            .unwrap_or_else(|| larust_support::config_env::env("APP_URL"));
+        url.trim_end_matches('/').to_string()
+    }
+
+    /// The current store view with its settings read again after a change.
+    pub async fn again() -> ApiResult<Store> {
+        named(&current().await?.code).await
     }
 
     /// The store view to save values for; `None` saves the default values.
@@ -115,7 +129,7 @@ macro_rules! store_where {
 async fn by_code(code: &str) -> ApiResult<Option<Row>> {
     // Magento's REST API calls the admin scope "all".
     let code = if code == "all" { "admin" } else { code };
-    Ok(sqlx::query_as(store_where!("s.code = ?")).bind(code).fetch_optional(pool()?).await?)
+    Ok(sqlx::query_as(store_where!("s.code = $1")).bind(code).fetch_optional(pool()?).await?)
 }
 
 /// The store whose `web/unsecure/base_url` has this host (and port).
@@ -131,9 +145,9 @@ async fn by_host(host: &str) -> ApiResult<Option<Row>> {
     };
     let Some((scope, id, _)) = urls.into_iter().find(|(_, _, url)| matches(url)) else { return Ok(None) };
     let query = if scope == "stores" {
-        store_where!("s.id = ?")
+        store_where!("s.id = $1")
     } else {
-        store_where!("g.id = w.default_group_id AND s.id = g.default_store_id AND w.id = ?")
+        store_where!("g.id = w.default_group_id AND s.id = g.default_store_id AND w.id = $1")
     };
     Ok(sqlx::query_as(query).bind(id).fetch_optional(pool()?).await?)
 }
@@ -165,7 +179,7 @@ async fn resolve(choice: Choice) -> ApiResult<Store> {
     // Least specific first, so later rows replace earlier ones.
     let settings: Vec<(String, String)> = sqlx::query_as(
         "SELECT path, value FROM core_config_data WHERE scope = 'default' \
-         OR (scope = 'websites' AND scope_id = ?) OR (scope = 'stores' AND scope_id = ?) \
+         OR (scope = 'websites' AND scope_id = $1) OR (scope = 'stores' AND scope_id = $2) \
          ORDER BY CASE scope WHEN 'default' THEN 0 WHEN 'websites' THEN 1 ELSE 2 END",
     )
     .bind(row.website_id)
@@ -182,7 +196,7 @@ async fn resolve(choice: Choice) -> ApiResult<Store> {
         .unwrap_or_else(|| vec![base.clone()]);
     allowed.push(default.clone());
     let rates: Vec<(String, i64)> =
-        sqlx::query_as("SELECT currency_to, rate_e12 FROM directory_currency_rate WHERE currency_from = ?")
+        sqlx::query_as("SELECT currency_to, rate_e12 FROM directory_currency_rate WHERE currency_from = $1")
             .bind(&base)
             .fetch_all(pool()?)
             .await?;
@@ -272,6 +286,19 @@ async fn dispatch(inner: Router, prefix: &str, mut request: Request) -> ApiResul
     let signing_in = request.uri().path().ends_with("/V1/integration/admin/token");
     if store.id == 0 && !signing_in && !is_admin(request.headers()).await? {
         return Err(ApiError::unauthorized("The consumer isn't authorized to access this resource."));
+    }
+    let api = request.uri().path().starts_with(&format!("{prefix}/")) || request.uri().path() == "/graphql";
+    if !api && request.method() == Method::GET {
+        let path = request.uri().path().trim_start_matches('/').to_string();
+        match super::rewrites::find(&store, &path).await? {
+            Some((target, 0)) => {
+                let uri = format!("/{target}").parse().map_err(|_| ApiError::not_found("Page not found."))?;
+                *request.uri_mut() = uri;
+            }
+            Some((target, 301)) => return Ok(Redirect::permanent(&format!("/{target}")).into_response()),
+            Some((target, _)) => return Ok(Redirect::to(&format!("/{target}")).into_response()),
+            None => {}
+        }
     }
     let response = CURRENT.scope(store, inner.oneshot(request)).await;
     Ok(response.unwrap_or_else(|never| match never {}))

@@ -13,7 +13,7 @@ use crate::models::Product;
 use crate::services::{store, ApiError, ApiResult};
 
 async fn product_id(sku: &str) -> ApiResult<i64> {
-    sqlx::query_as::<_, (i64,)>("SELECT id FROM store_products WHERE sku = ? AND status = 1 AND store_id = ?")
+    sqlx::query_as::<_, (i64,)>("SELECT id FROM store_products WHERE sku = $1 AND status = 1 AND store_id = $2")
         .bind(sku)
         .bind(store::current().await?.id)
         .fetch_optional(pool()?)
@@ -41,7 +41,7 @@ pub async fn create_review(headers: HeaderMap, Json(r): Json<NewReview>) -> ApiR
     let product = product_id(&r.sku).await?;
     let created: Option<(i64,)> = sqlx::query_as(
         "INSERT INTO reviews (product_id, customer_id, nickname, title, detail, rating) \
-         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (product_id, customer_id) DO NOTHING RETURNING id",
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (product_id, customer_id) DO NOTHING RETURNING id",
     )
     .bind(product)
     .bind(customer)
@@ -58,7 +58,7 @@ pub async fn create_review(headers: HeaderMap, Json(r): Json<NewReview>) -> ApiR
 /// POST /V1/reviews/{id}/approve
 pub async fn approve_review(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
     authorize(&headers, "Magento_Review::reviews_all").await?;
-    let done = sqlx::query("UPDATE reviews SET status = 'approved' WHERE id = ?")
+    let done = sqlx::query("UPDATE reviews SET status = 'approved' WHERE id = $1")
         .bind(id)
         .execute(pool()?)
         .await?;
@@ -73,7 +73,7 @@ pub async fn reviews(Path(sku): Path<String>) -> ApiResult<Json<Value>> {
     let product = product_id(&sku).await?;
     let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
         "SELECT nickname, title, detail, rating FROM reviews \
-         WHERE product_id = ? AND status = 'approved' ORDER BY id DESC LIMIT 100",
+         WHERE product_id = $1 AND status = 'approved' ORDER BY id DESC LIMIT 100",
     )
     .bind(product)
     .fetch_all(pool()?)
@@ -88,8 +88,8 @@ pub async fn wishlist(headers: HeaderMap) -> ApiResult<Json<Value>> {
     let store = store::current().await?;
     let items: Vec<Product> = sqlx::query_as(
         "SELECT p.id, p.sku, p.name, p.price_cents, p.status, p.type_id, p.qty, p.final_cents \
-         FROM wishlist_items w JOIN store_products p ON p.id = w.product_id AND p.store_id = ? \
-         WHERE w.customer_id = ? AND p.status = 1 ORDER BY p.id",
+         FROM wishlist_items w JOIN store_products p ON p.id = w.product_id AND p.store_id = $1 \
+         WHERE w.customer_id = $2 AND p.status = 1 ORDER BY p.id",
     )
     .bind(store.id)
     .bind(customer)
@@ -100,7 +100,7 @@ pub async fn wishlist(headers: HeaderMap) -> ApiResult<Json<Value>> {
 
 pub async fn wishlist_add(headers: HeaderMap, Path(sku): Path<String>) -> ApiResult<Json<bool>> {
     let customer = customer_id(&headers).await?;
-    sqlx::query("INSERT OR IGNORE INTO wishlist_items (customer_id, product_id) VALUES (?, ?)")
+    sqlx::query("INSERT INTO wishlist_items (customer_id, product_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
         .bind(customer)
         .bind(product_id(&sku).await?)
         .execute(pool()?)
@@ -111,8 +111,8 @@ pub async fn wishlist_add(headers: HeaderMap, Path(sku): Path<String>) -> ApiRes
 pub async fn wishlist_remove(headers: HeaderMap, Path(sku): Path<String>) -> ApiResult<Json<bool>> {
     let customer = customer_id(&headers).await?;
     sqlx::query(
-        "DELETE FROM wishlist_items WHERE customer_id = ? \
-         AND product_id = (SELECT id FROM products WHERE sku = ?)",
+        "DELETE FROM wishlist_items WHERE customer_id = $1 \
+         AND product_id = (SELECT id FROM products WHERE sku = $2)",
     )
     .bind(customer)
     .bind(sku)
@@ -132,7 +132,7 @@ pub async fn subscribe(Json(body): Json<Subscribe>) -> ApiResult<Json<bool>> {
     if !email.contains('@') || email.len() > 254 {
         return Err(ApiError::bad_request("Please enter a valid email address."));
     }
-    sqlx::query("INSERT OR IGNORE INTO newsletter_subscribers (email) VALUES (?)")
+    sqlx::query("INSERT INTO newsletter_subscribers (email) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(email)
         .execute(pool()?)
         .await?;

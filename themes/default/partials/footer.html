@@ -1,0 +1,18 @@
+<footer class="mt-auto border-t border-ink/10 bg-ink/3">
+    <div class="mx-auto grid max-w-6xl gap-8 px-4 py-10 text-sm sm:grid-cols-3">
+        <div>
+            <p class="text-base font-bold">{{ shop.name }}</p>
+            {% if settings.about %}<p class="mt-2 whitespace-pre-line text-ink/70">{{ settings.about }}</p>{% endif %}
+        </div>
+        <address class="space-y-1 not-italic">
+            {% if settings.address %}<p>{{ settings.address }}</p>{% endif %}
+            {% if settings.phone %}<p><a href="tel:{{ settings.phone|replace(' ', '') }}" class="link">{{ settings.phone }}</a></p>{% endif %}
+            {% if settings.email %}<p><a href="mailto:{{ settings.email }}" class="link">{{ settings.email }}</a></p>{% endif %}
+        </address>
+        <ul class="space-y-1">
+            {% for link in settings.links %}{% if link.url %}<li><a href="{{ link.url }}" class="link">{{ link.label or link.url }}</a></li>{% endif %}{% endfor %}
+            <li><a href="/account" class="link">{{ t("nav.account") }}</a></li>
+            <li><a href="/store" class="link">{{ t("nav.store") }}</a></li>
+        </ul>
+    </div>
+</footer>

@@ -1,3 +1,5 @@
+mod support;
+
 use erust::services::currency;
 use larust_support::axum::body::{to_bytes, Body};
 use larust_support::axum::http::{header, Request, StatusCode};
@@ -85,10 +87,7 @@ fn currency_arithmetic() {
 // One test function: the database pool and env vars are process-wide.
 #[tokio::test]
 async fn websites_store_views_and_currencies() {
-    let db = std::env::temp_dir().join(format!("erust-stores-{}.sqlite", std::process::id()));
-    let _ = std::fs::remove_file(&db);
-    std::env::set_var("DB_CONNECTION", "sqlite");
-    std::env::set_var("DB_DATABASE", &db);
+    support::database("stores").await;
     std::env::set_var("ADMIN_TOKEN", ADMIN);
     std::env::set_var("API_PREFIX", "/rest");
     erust::connect_database().await.unwrap();
@@ -320,5 +319,4 @@ async fn websites_store_views_and_currencies() {
     let t = api.ok("GET", "", &format!("{cart}/totals"), json!({})).await;
     assert_eq!((&t["tax_amount"], &t["grand_total"], &t["base_grand_total"]), (&json!(67.0), &json!(1027.0), &json!(1027.0))); // 66.85
 
-    let _ = std::fs::remove_file(&db);
 }
