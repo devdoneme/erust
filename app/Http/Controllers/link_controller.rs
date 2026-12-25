@@ -224,7 +224,7 @@ pub async fn create_compare() -> ApiResult<Json<String>> {
 
 /// `mine` is the signed-in customer's list, made on first use. A customer's
 /// list cannot be reached through its id.
-async fn compare_id(headers: &HeaderMap, id: &str) -> ApiResult<String> {
+pub(crate) async fn compare_id(headers: &HeaderMap, id: &str) -> ApiResult<String> {
     let found: Option<(String,)> = if id == "mine" {
         let customer = customer_id(headers).await?;
         sqlx::query("INSERT INTO compare_lists (id, customer_id) VALUES (random_hex(16), $1) ON CONFLICT DO NOTHING")

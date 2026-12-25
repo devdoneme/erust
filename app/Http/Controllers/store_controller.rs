@@ -511,7 +511,7 @@ const GLOBAL_ONLY: [&str; 6] = [
 fn valid_setting(path: &str, value: &str) -> bool {
     let amount = || value.parse::<f64>().is_ok_and(|v| (0.0..=1_000_000_000.0).contains(&v));
     match path {
-        "catalog/price/scope" | "checkout/options/enable_agreements" | "sendfriend/email/enabled"
+        "catalog/price/scope" | "checkout/options/enable_agreements" | "sendfriend/email/enabled" | "sales/gift_options/allow_order"
         | "oauth/consumer/enable_integration_as_bearer" | "sales_email/invoice/enabled" | "sales_email/shipment/enabled" | "sales_email/creditmemo/enabled" => {
             value == "0" || value == "1"
         }

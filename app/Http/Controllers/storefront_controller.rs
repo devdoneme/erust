@@ -1,7 +1,6 @@
 //! Server-rendered storefront. The cart id lives in the session, and every
 //! cart action goes through the REST cart handlers so the rules are the same.
 use larust_http::axum::extract::{Path, Query};
-use larust_http::axum::http::{header, HeaderMap};
 use larust_http::axum::response::{IntoResponse, Redirect, Response};
 use larust_http::axum::{Form, Json};
 use larust_http::session::Session;
@@ -9,6 +8,7 @@ use larust_support::orm::{pool, sqlx};
 use larust_support::serde_json::{self, json, Value};
 use serde::{Deserialize, Serialize};
 
+use crate::controllers::account_controller::{claim_cart, signed_in};
 use crate::controllers::cart_controller as cart;
 use crate::controllers::content_controller::agreements;
 use crate::controllers::theme_controller as theme;
@@ -162,17 +162,9 @@ pub async fn category(session: Session, Path(id): Path<i64>, Query(pairs): Query
     theme::or_missing(&session, result).await
 }
 
-/// An attribute's value for people; true and false are the theme's to word.
-fn readable(value: &Value) -> Value {
-    match value {
-        Value::Array(items) => json!(items.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).collect::<Vec<_>>().join(", ")),
-        Value::String(_) | Value::Bool(_) => value.clone(),
-        other => json!(other.to_string()),
-    }
-}
-
 // Pages are addressed by id because a SKU may contain slashes.
-async fn product_page(session: &Session, id: i64, error: String) -> ApiResult<Response> {
+/// `form` is a review that was refused.
+pub(crate) async fn product_page(session: &Session, id: i64, error: String, form: Value) -> ApiResult<Response> {
     let store = store::current().await?;
     let one = |from: &str, end: &str| format!("SELECT {COLUMNS} FROM {from} WHERE p.store_id = $1 AND p.status = 1 AND {end}");
     let product: Product = sqlx::query_as(sqlx::AssertSqlSafe(one("store_products p", "p.id = $2")))
@@ -190,7 +182,7 @@ async fn product_page(session: &Session, id: i64, error: String) -> ApiResult<Re
     let schema = category.as_ref().map(|c| c.2.clone()).unwrap_or_default();
     let specs: Vec<Value> = serde_json::from_str::<Value>(&specs).unwrap_or_default().as_object().into_iter().flatten()
         .filter(|(_, v)| !v.is_object())
-        .map(|(name, v)| json!({ "label": listing::label(name, &schema["properties"][name]), "value": readable(v) }))
+        .map(|(name, v)| json!({ "label": listing::label(name, &schema["properties"][name]), "value": listing::readable(v) }))
         .collect();
 
     // A configurable product is bought through one of its variants, a grouped
@@ -220,7 +212,7 @@ async fn product_page(session: &Session, id: i64, error: String) -> ApiResult<Re
             let mut card = listing::card(&store, p, p.qty);
             let own: Value = options.iter().find(|o| o.0 == p.id).and_then(|o| serde_json::from_str(&o.1).ok()).unwrap_or_default();
             let texts: serde_json::Map<String, Value> = own.as_object().into_iter().flatten()
-                .map(|(name, v)| (name.clone(), json!(readable(v).as_str().map_or_else(|| v.to_string(), str::to_string)))).collect();
+                .map(|(name, v)| (name.clone(), json!(listing::readable(v).as_str().map_or_else(|| v.to_string(), str::to_string)))).collect();
             for (name, value) in &texts {
                 match axes.iter_mut().find(|(n, _)| n == name) {
                     Some((_, values)) if !values.contains(value) => values.push(value.clone()),
@@ -250,6 +242,17 @@ async fn product_page(session: &Session, id: i64, error: String) -> ApiResult<Re
     .bind(id)
     .fetch_all(pool()?)
     .await?;
+    let (wished, reviewed): (i64, i64) = match signed_in(session).await {
+        Some((customer, _)) => sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM wishlist_items WHERE customer_id = $1 AND product_id = $2), \
+             (SELECT COUNT(*) FROM reviews WHERE customer_id = $1 AND product_id = $2)",
+        )
+        .bind(customer)
+        .bind(id)
+        .fetch_one(pool()?)
+        .await?,
+        None => (0, 0),
+    };
     let stars = reviews.iter().map(|r| r.3).sum::<i64>() as f64 / reviews.len().max(1) as f64;
     let any_left = choices.iter().any(|c| c["sold_out"] == false);
     let mut shown = listing::card(&store, &product, if product.type_id == "configurable" { i64::from(any_left) } else { product.qty });
@@ -270,7 +273,7 @@ async fn product_page(session: &Session, id: i64, error: String) -> ApiResult<Re
     shown["specs"] = json!(specs);
     shown["category"] = json!(category.map(|(id, name, _)| json!({ "id": id, "name": name, "url": format!("/category/{id}") })));
     theme::page(session, "product", json!({
-        "product": shown, "choices": choices, "axes": axes, "error": error,
+        "product": shown, "choices": choices, "axes": axes, "error": error, "form": form, "wished": wished, "reviewed": reviewed,
         "reviews": {
             "count": reviews.len(), "average": (stars * 10.0).round() / 10.0,
             "items": reviews.into_iter().map(|(name, title, detail, rating)| json!({
@@ -282,12 +285,12 @@ async fn product_page(session: &Session, id: i64, error: String) -> ApiResult<Re
 }
 
 pub async fn product(session: Session, Path(id): Path<i64>) -> ApiResult<Response> {
-    let result = product_page(&session, id, String::new()).await;
+    let result = product_page(&session, id, String::new(), json!({})).await;
     theme::or_missing(&session, result).await
 }
 
 /// The session's cart, if it has not been ordered or cleaned up since.
-async fn current_cart(session: &Session) -> Option<String> {
+pub(crate) async fn current_cart(session: &Session) -> Option<String> {
     let id: String = session.get(&cart_key().await.ok()?).await.ok().flatten()?;
     let _ = cart::items(Path(id.clone())).await.ok()?;
     Some(id)
@@ -309,14 +312,18 @@ pub async fn add(session: Session, Form(form): Form<AddForm>) -> ApiResult<Respo
                 .insert(&cart_key().await?, &id)
                 .await
                 .map_err(|_| ApiError::bad_request("Could not start a cart."))?;
-            id
+            if let Some((customer, _)) = signed_in(&session).await {
+                claim_cart(&session, customer).await?;
+            }
+            // The customer may have one from another device.
+            session.get(&cart_key().await?).await.ok().flatten().unwrap_or(id)
         }
     };
     let body = serde_json::from_value(json!({ "cartItem": { "sku": form.sku, "qty": form.qty } }))
         .map_err(|_| ApiError::bad_request("Invalid cart item."))?;
     match cart::add_item(Path(cart_id), Json(body)).await {
         Ok(_) => Ok(Redirect::to("/cart").into_response()),
-        Err(error) => product_page(&session, form.product_id, error.1).await,
+        Err(error) => product_page(&session, form.product_id, error.1, json!({})).await,
     }
 }
 
@@ -365,8 +372,12 @@ async fn cart_context(session: &Session) -> ApiResult<Option<Value>> {
     })))
 }
 
-async fn cart_page(session: &Session, error: String) -> ApiResult<Response> {
-    theme::page(session, "cart", json!({ "cart": cart_context(session).await?, "error": error })).await
+pub(crate) async fn cart_page(session: &Session, error: String) -> ApiResult<Response> {
+    let gift = match current_cart(session).await {
+        Some(id) => crate::controllers::sales_controller::read_gifts(&id).await?.into_iter().find(|g| g["item_id"] == 0),
+        None => None,
+    };
+    theme::page(session, "cart", json!({ "cart": cart_context(session).await?, "gift": gift, "error": error })).await
 }
 
 pub async fn cart_view(session: Session) -> ApiResult<Response> {
@@ -380,16 +391,23 @@ async fn checkout_page(session: &Session, error: String, form: Value) -> ApiResu
 }
 
 /// GET /checkout - with what is known about a signed-in customer filled in.
-pub async fn checkout_view(session: Session) -> ApiResult<Response> {
+pub async fn checkout_view(session: Session, Query(pairs): Query<Pairs>) -> ApiResult<Response> {
     let mut form = json!({});
-    if let Some(token) = session.get::<String>(CUSTOMER_KEY).await.ok().flatten() {
-        let mut headers = HeaderMap::new();
-        if let Ok(value) = format!("Bearer {token}").parse() {
-            headers.insert(header::AUTHORIZATION, value);
+    if let Some((_, headers)) = signed_in(&session).await {
+        let Json(me) = crate::controllers::customer_controller::me(headers.clone()).await?;
+        let Json(saved) = crate::controllers::address_controller::list(headers).await?;
+        let saved = saved.as_array().cloned().unwrap_or_default();
+        let wanted = pairs.iter().find(|(k, _)| k == "address").and_then(|(_, v)| v.parse::<i64>().ok());
+        let start = match wanted {
+            Some(id) => saved.iter().find(|a| a["id"] == id),
+            None => saved.iter().find(|a| a["default_shipping"] == true),
+        };
+        form = start.cloned().unwrap_or_else(|| json!({ "firstname": me["firstname"], "lastname": me["lastname"] }));
+        form["email"] = me["email"].clone();
+        if let Some(lines) = form["street"].as_array() {
+            form["street"] = json!(lines.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
         }
-        if let Ok(Json(me)) = crate::controllers::customer_controller::me(headers).await {
-            form = json!({ "email": me["email"], "firstname": me["firstname"], "lastname": me["lastname"] });
-        }
+        form["addresses"] = json!(saved);
     }
     checkout_page(&session, String::new(), form).await
 }
@@ -471,6 +489,15 @@ pub struct CheckoutForm {
     country_id: String,
     region: Option<String>,
     telephone: String,
+    /// Ticked to keep it in the address book.
+    save_address: Option<String>,
+}
+
+/// The address fields of a form as the REST API wants them.
+pub(crate) fn typed_address(form: &Value) -> Value {
+    let mut address = form.clone();
+    address["street"] = json!([form["street"]]);
+    address
 }
 
 pub async fn checkout(session: Session, Form(f): Form<CheckoutForm>) -> ApiResult<Response> {
@@ -508,6 +535,15 @@ pub async fn checkout(session: Session, Form(f): Form<CheckoutForm>) -> ApiResul
     match cart::place_order(Path(cart_id), Json(payment)).await {
         Ok(Json(order_id)) => {
             let _ = session.remove::<String>(&cart_key().await?).await;
+            if f.save_address.is_some() {
+                if let Some((_, headers)) = signed_in(&session).await {
+                    let address = serde_json::from_value(json!({ "address": typed_address(&typed) }));
+                    if let Ok(address) = address {
+                        // The order is placed; not keeping the address must not look like a failure.
+                        let _ = crate::controllers::address_controller::add(headers, Json(address)).await;
+                    }
+                }
+            }
             theme::page(&session, "success", json!({ "order_id": order_id, "email": f.email })).await
         }
         Err(error) => checkout_page(&session, error.1, typed).await,

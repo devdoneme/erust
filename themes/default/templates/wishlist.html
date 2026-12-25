@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("wishlist.title") }} – {% endblock %}
+{% block main %}
+<div class="mx-auto max-w-6xl px-4 py-8">
+    <h1 class="mb-6 text-2xl font-bold">{{ t("wishlist.title") }}</h1>
+    {% include "partials/account_menu.html" %}
+    {% if products %}
+        <ul class="product-grid">
+            {% set list = "wishlist" %}{% set on = true %}
+            {% for product in products %}<li>{% include "partials/card.html" %}<div class="mt-2">{% include "partials/toggle.html" %}</div></li>{% endfor %}
+        </ul>
+    {% else %}<p>{{ t("wishlist.empty") }}</p><a href="/search" class="button mt-6">{{ t("cart.shop") }}</a>{% endif %}
+</div>
+{% endblock %}

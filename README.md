@@ -398,7 +398,7 @@ A theme is a folder in `themes/`. Changes to its files show within about a secon
 | In the folder | |
 |---|---|
 | `theme.json` | `title`, `version`, `parent`, `default_locale`, `settings` (groups of fields the shop owner may change), `defaults` (a child's own values), `pages` (their sections) |
-| `layout.html`, `partials/`, `templates/` | [MiniJinja](https://docs.rs/minijinja) templates, one in `templates/` per page: home, category, search, product, cart, checkout, success, signin, account, page, store, subscribed, missing |
+| `layout.html`, `partials/`, `templates/` | [MiniJinja](https://docs.rs/minijinja) templates, one in `templates/` per page: home, category, search, product, compare, cart, checkout, success, signin, forgot, reset, account, order, addresses, wishlist, contact, page, store, subscribed, missing |
 | `sections/{type}.html` + `.json` | A block for `pages`: its label, fields, and `data` (`products`, `related` or `categories`) |
 | `locales/{lang}.json` | Texts for `t("cart.title")`; `errors` translates messages of the shop's rules, `*` stands for a part |
 | `assets/` | Served at `/theme/{name}/...`; link them with `asset("theme.css")` |
@@ -438,9 +438,9 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | CMS pages, blocks, Variable | partial: plain text, variables; no widgets or page builder |
 | UrlRewrite | partial: managed by hand; none are generated from names |
 | Grouped products, product links | partial: REST and product page; links are not shown on pages |
-| Compare list, ProductAlert, SendFriend | partial: API only |
-| Contact | partial: API and an admin inbox, no form in the shop |
-| CheckoutAgreements, GiftMessage | partial: agreements at checkout and in the admin, gift messages API only |
+| Compare list, ProductAlert, Contact | in the shop and the API |
+| SendFriend | partial: API only |
+| CheckoutAgreements, GiftMessage | partial: agreements at checkout and in the admin; one gift message for an order in the shop, for each item through the API |
 | Sales order tools | partial: search, hold, comments |
 | Reports | partial: no search terms or product views |
 | ImportExport | partial: products (eight columns, with pictures), customers, stock, tax rates; no deleting by file |
@@ -452,16 +452,16 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | Inventory (MSI) | partial: places, reservations, safety stock (above); the web sells from one place |
 | Swatches, Weee, Msrp, Vault, Persistent, Multishipping, Captcha, TwoFactorAuth, LoginAsCustomer, videos in the gallery, async/bulk REST API | not started |
 | Adobe Commerce modules (Rma, Reward, GiftCard, Staging, ...) | not started |
-| Review | partial: one rating of 1 to 5, approval in the admin; written through the API |
-| Wishlist | partial: API only, erust paths |
+| Review | partial: one rating of 1 to 5, by customers only, approval in the admin |
+| Wishlist | partial: one list, no sharing; erust paths |
 | Newsletter | partial: subscribers only, nothing is sent |
-| Address book, password reset | partial: API only |
+| Address book, password reset | in the shop and the API; one default address |
 | Transactional email | partial: order confirmation, invoice, shipment, refund, password reset (`cargo run -- queue:work`) |
 | Other indexers | partial: catalog rule prices, search words; category products is a live view |
 | GraphQL | partial (above) |
 | Storefront | partial: catalog, search, product, cart, checkout pages |
 | Admin UI | `/admin`: orders, catalogue, stock, channels, promotions, customers, tills, themes, settings |
-| Customer account pages | partial: register, sign-in, order history |
+| Customer account pages | partial: orders, addresses, wish list, comparison, reviews, alerts; no changing of name, email or password while signed in |
 | Themes | `themes/`: templates, sections, translations, child themes, editor with preview |
 | Module/plugin system | partial: compiled-in hooks enabled by `MODULES` (`app/Modules/`) |
 | Cache | partial: TTL cache for Magento reads (`MAGENTO_CACHE_SECONDS`, `/V1/cache/flush`) |

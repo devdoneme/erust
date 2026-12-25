@@ -207,3 +207,12 @@ pub async fn categories(parent: i64, depth: usize) -> ApiResult<Vec<Value>> {
     }
     Ok(below(&rows, parent, depth))
 }
+
+/// An attribute's value for people; true and false are the theme's to word.
+pub fn readable(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => json!(items.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).collect::<Vec<_>>().join(", ")),
+        Value::String(_) | Value::Bool(_) => value.clone(),
+        other => json!(other.to_string()),
+    }
+}

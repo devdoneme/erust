@@ -41,6 +41,16 @@
                     <button class="button flex-1" {{ 'disabled' if product.sold_out }}>{{ t("product.sold_out") if product.sold_out else t("product.add") }}</button>
                 </form>
             {% endif %}
+            {% for kind in ["stock", "price"] %}
+                <form id="alert-{{ kind }}" method="post" action="/product/{{ product.id }}/alert" class="hidden">
+                    {% include "partials/csrf.html" %}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="sku" value="{{ product.sku }}">
+                </form>
+            {% endfor %}
+            <div class="mt-5 flex flex-wrap gap-x-5 gap-y-2">
+                {% set list = "wishlist" %}{% set on = wished %}{% include "partials/toggle.html" %}
+                {% set list = "compare" %}{% set on = false %}{% include "partials/toggle.html" %}
+                {% if product.type not in ["configurable", "grouped"] %}<button form="alert-{{ 'stock' if product.sold_out else 'price' }}" class="link text-sm">{{ t("alert.stock") if product.sold_out else t("alert.price") }}</button>{% endif %}
+            </div>
             {% if product.type != "configurable" %}<p class="mt-4 text-sm text-ink/70">{{ t("product.sku") }}: {{ product.sku }}</p>{% endif %}
             {% if product.specs %}
                 <h2 class="mt-8 mb-2 font-semibold">{{ t("product.specs") }}</h2>
@@ -55,8 +65,8 @@
             {% endif %}
         </div>
     </div>
-    {% if reviews.count %}
-        <section class="mt-12 max-w-3xl">
+    <section class="mt-12 max-w-3xl" id="review">
+        {% if reviews.count %}
             <h2 class="mb-4 text-xl font-bold">{{ t("review.title") }}</h2>
             <ul class="space-y-5">
                 {% for review in reviews["items"] %}
@@ -67,8 +77,20 @@
                     </li>
                 {% endfor %}
             </ul>
-        </section>
-    {% endif %}
+        {% endif %}
+        {% if signed_in and not reviewed %}
+            <form method="post" action="/product/{{ product.id }}/review" class="mt-8 grid gap-4 sm:grid-cols-2">
+                <h2 class="text-xl font-bold sm:col-span-2">{{ t("review.write") }}</h2>
+                {% include "partials/csrf.html" %}
+                <label>{{ t("review.nickname") }}<input name="nickname" value="{{ form.nickname }}" required maxlength="100" autocomplete="nickname" class="field w-full"></label>
+                <label>{{ t("review.rating") }}
+                    <select name="rating" required class="field w-full">{% for n in [5, 4, 3, 2, 1] %}<option value="{{ n }}" {{ 'selected' if form.rating == n }}>{{ "★" * n }} {{ t("review.stars", count=n) }}</option>{% endfor %}</select></label>
+                <label class="sm:col-span-2">{{ t("review.summary") }}<input name="title" value="{{ form.title }}" required maxlength="200" class="field w-full"></label>
+                <label class="sm:col-span-2">{{ t("review.detail") }}<textarea name="detail" rows="4" maxlength="1500" required class="field w-full">{{ form.detail }}</textarea></label>
+                <div class="sm:col-span-2"><button class="button">{{ t("review.send") }}</button></div>
+            </form>
+        {% elif not signed_in %}<p class="mt-6"><a href="/product/{{ product.id }}/review" rel="nofollow" class="link">{{ t("review.write") }}</a></p>{% endif %}
+    </section>
 </div>
 {{ sections }}
 {% endblock %}

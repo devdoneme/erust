@@ -1,0 +1,6 @@
+{# A button that puts the product on a list; `list` is "wishlist" or "compare". #}
+<form method="post" action="/{{ list }}">
+    {% include "partials/csrf.html" %}<input type="hidden" name="product_id" value="{{ product.id }}">
+    {% if on %}<input type="hidden" name="remove" value="1">{% endif %}
+    <button class="link text-sm">{{ t(list ~ (".remove" if on else ".add")) }}</button>
+</form>

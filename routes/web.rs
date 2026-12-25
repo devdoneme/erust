@@ -2,7 +2,7 @@
 use crate::controllers::{
     cms_controller as cms, download_controller as download, feed_controller as feed, media_controller as media,
     account_controller as account, backend_controller as backend, pos_controller as pos, store_controller as store, storefront_controller as shop,
-    theme_controller as theme,
+    shopper_controller as shopper, theme_controller as theme,
 };
 use larust_http::{Route, Router};
 
@@ -27,7 +27,25 @@ pub fn routes() -> Router {
         .get("/checkout", shop::checkout_view)
         .post("/checkout", shop::checkout)
         .post("/newsletter", shop::newsletter)
+        .get("/product/{id}/review", shopper::review_form)
+        .post("/product/{id}/review", shopper::review)
+        .post("/product/{id}/alert", shopper::alert)
+        .post("/cart/gift", shopper::gift)
+        .get("/wishlist", shopper::wishlist)
+        .post("/wishlist", shopper::change_wishlist)
+        .get("/compare", shopper::compare)
+        .post("/compare", shopper::change_compare)
+        .get("/contact", shopper::contact)
+        .post("/contact", shopper::send_contact)
         .get("/account", account::account)
+        .get("/account/orders/{id}", shopper::order)
+        .get("/account/addresses", shopper::addresses)
+        .post("/account/addresses", shopper::save_address)
+        .post("/account/addresses/{id}/delete", shopper::delete_address)
+        .get("/account/forgot", shopper::forgot)
+        .post("/account/forgot", shopper::send_forgot)
+        .get("/account/reset", shopper::reset)
+        .post("/account/reset", shopper::save_reset)
         .post("/account/login", account::login)
         .post("/account/register", account::register)
         .post("/account/logout", account::logout)

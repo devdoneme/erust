@@ -195,6 +195,7 @@ pub fn v1() -> Router {
         .delete("/V1/salesRules/{id}", rule::delete_sales)
         .get("/V1/customers/me/addresses", address::list)
         .post("/V1/customers/me/addresses", address::add)
+        .put("/V1/customers/me/addresses/{id}", address::update)
         .delete("/V1/customers/me/addresses/{id}", address::remove)
         .put("/V1/customers/password", address::forgot_password)
         .post("/V1/customers/resetPassword", address::reset_password)

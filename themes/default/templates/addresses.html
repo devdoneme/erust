@@ -1,0 +1,33 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("address.title") }} – {% endblock %}
+{% block main %}
+{% set country = form.country_id or ("VN" if lang == "vi" else "US") %}
+<div class="mx-auto max-w-4xl px-4 py-8">
+    <h1 class="mb-6 text-2xl font-bold">{{ t("address.title") }}</h1>
+    {% include "partials/account_menu.html" %}
+    {% if addresses %}
+        <ul class="mb-10 grid gap-4 sm:grid-cols-2">
+            {% for a in addresses %}
+                <li class="rounded-box border border-ink/15 p-4">
+                    <p class="font-semibold">{{ (a.lastname ~ " " ~ a.firstname) if lang == "vi" else (a.firstname ~ " " ~ a.lastname) }}{% if a.default_shipping %} <span class="ml-1 text-sm font-normal text-ink/70">{{ t("address.default") }}</span>{% endif %}</p>
+                    <address class="mt-1 text-sm text-ink/80 not-italic">{{ a.street|join(", ") }}<br>{{ a.city }}{{ ", " ~ a.region if a.region }}{{ " " ~ a.postcode if a.postcode }}, {{ a.country_id }}<br>{{ a.telephone }}</address>
+                    <div class="mt-3 flex gap-4 text-sm"><a href="/account/addresses?edit={{ a.id }}#form" class="link">{{ t("address.edit") }}</a>
+                        <form method="post" action="/account/addresses/{{ a.id }}/delete">{% include "partials/csrf.html" %}<button class="link">{{ t("address.delete") }}</button></form></div>
+                </li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+    {% include "partials/error.html" %}
+    <form id="form" method="post" action="/account/addresses" class="grid gap-4 sm:grid-cols-2" x-data='{ country: {{ country|tojson }}, states: {{ countries|selectattr("available_regions")|map(attribute="id")|list|tojson }} }'>
+        <h2 class="text-lg font-semibold sm:col-span-2">{{ t("address.change") if form.id else t("address.new") }}</h2>
+        {% include "partials/csrf.html" %}
+        {% if form.id %}<input type="hidden" name="id" value="{{ form.id }}">{% endif %}
+        <label>{{ t("form.lastname") }}<input name="lastname" value="{{ form.lastname }}" required autocomplete="family-name" class="field w-full"></label>
+        <label>{{ t("form.firstname") }}<input name="firstname" value="{{ form.firstname }}" required autocomplete="given-name" class="field w-full"></label>
+        <label class="sm:col-span-2">{{ t("form.telephone") }}<input type="tel" name="telephone" value="{{ form.telephone }}" required autocomplete="tel" class="field w-full"></label>
+        {% include "partials/address_fields.html" %}
+        <label class="flex items-center gap-2 sm:col-span-2"><input type="checkbox" name="default" value="1" {{ 'checked' if form.default_shipping }} class="size-4 accent-brand"> {{ t("address.make_default") }}</label>
+        <div class="flex items-center gap-4 sm:col-span-2"><button class="button">{{ t("address.save") }}</button>{% if form.id %}<a href="/account/addresses" class="link text-sm">{{ t("address.cancel") }}</a>{% endif %}</div>
+    </form>
+</div>
+{% endblock %}

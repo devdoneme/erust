@@ -2,16 +2,15 @@
 {% block title %}{{ t("account.title") }} – {% endblock %}
 {% block main %}
 <div class="mx-auto max-w-4xl px-4 py-8">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-        <div><h1 class="text-2xl font-bold">{{ t("account.title") }}</h1><p class="mt-1 text-ink/70">{{ customer.lastname if lang == "vi" else customer.firstname }} {{ customer.firstname if lang == "vi" else customer.lastname }} · {{ customer.email }}</p></div>
-        <form method="post" action="/account/logout">{% include "partials/csrf.html" %}<button class="chip">{{ t("account.signout") }}</button></form>
-    </div>
-    <h2 class="mt-8 mb-3 text-lg font-semibold">{{ t("account.orders") }}</h2>
+    <h1 class="text-2xl font-bold">{{ t("account.title") }}</h1>
+    <p class="mt-1 mb-6 text-ink/70">{{ customer.lastname if lang == "vi" else customer.firstname }} {{ customer.firstname if lang == "vi" else customer.lastname }} · {{ customer.email }}</p>
+    {% include "partials/account_menu.html" %}
+    <h2 class="mb-3 text-lg font-semibold">{{ t("account.orders") }}</h2>
     {% if orders %}
         <ul class="divide-y divide-ink/10 border-y border-ink/10">
             {% for order in orders %}
                 {% set key = "status." ~ order.status %}
-                <li class="flex flex-wrap justify-between gap-3 py-3"><span>#{{ order.id }}</span><span class="text-ink/70">{{ t(key) if t(key) != key else order.status }}</span><span class="font-semibold">{{ order.total }}</span></li>
+                <li class="flex flex-wrap justify-between gap-3 py-3"><a href="/account/orders/{{ order.id }}" class="link">#{{ order.id }}</a><span class="text-ink/70">{{ order.created_at|day }}</span><span class="text-ink/70">{{ t(key) if t(key) != key else order.status }}</span><span class="font-semibold">{{ order.total }}</span></li>
             {% endfor %}
         </ul>
     {% else %}<p>{{ t("account.no_orders") }}</p>{% endif %}

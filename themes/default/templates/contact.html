@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("contact.title") }} – {% endblock %}
+{% block main %}
+<div class="mx-auto max-w-xl px-4 py-8">
+    <h1 class="mb-2 text-2xl font-bold">{{ t("contact.title") }}</h1>
+    <p class="mb-6 text-ink/70">{{ t("contact.intro") }}</p>
+    {% include "partials/error.html" %}
+    <form method="post" action="/contact" class="space-y-4">
+        {% include "partials/csrf.html" %}
+        <label class="block">{{ t("contact.name") }}<input name="name" value="{{ form.name or ((form.lastname ~ ' ' ~ form.firstname) if lang == 'vi' else (form.firstname ~ ' ' ~ form.lastname))|trim }}" required maxlength="100" autocomplete="name" class="field w-full"></label>
+        <label class="block">{{ t("form.email") }}<input type="email" name="email" value="{{ form.email }}" required autocomplete="email" class="field w-full"></label>
+        <label class="block">{{ t("form.telephone") }} ({{ t("form.optional") }})<input type="tel" name="telephone" value="{{ form.telephone }}" maxlength="50" autocomplete="tel" class="field w-full"></label>
+        <label class="block">{{ t("contact.comment") }}<textarea name="comment" rows="6" maxlength="2000" required class="field w-full">{{ form.comment }}</textarea></label>
+        <button class="button">{{ t("contact.send") }}</button>
+    </form>
+</div>
+{% endblock %}

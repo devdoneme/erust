@@ -1,0 +1,25 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("compare.title") }} – {% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block main %}
+<div class="mx-auto max-w-6xl px-4 py-8">
+    <h1 class="mb-6 text-2xl font-bold">{{ t("compare.title") }}</h1>
+    {% if products %}
+        <div class="overflow-x-auto">
+            <table class="text-left text-sm">
+                <thead><tr class="align-top"><td class="min-w-32"></td>
+                    {% set list = "compare" %}{% set on = true %}
+                    {% for product in products %}<th scope="col" class="w-56 min-w-44 px-3 pb-4 font-normal">{% include "partials/card.html" %}<div class="mt-2">{% include "partials/toggle.html" %}</div></th>{% endfor %}
+                </tr></thead>
+                <tbody>
+                    <tr class="border-t border-ink/10"><th scope="row" class="py-3 pr-3">{{ t("product.sku") }}</th>{% for product in products %}<td class="px-3 py-3">{{ product.sku }}</td>{% endfor %}</tr>
+                    {% for row in rows %}
+                        <tr class="border-t border-ink/10"><th scope="row" class="py-3 pr-3">{{ row.label }}</th>
+                            {% for v in row["values"] %}<td class="px-3 py-3">{% if v is none %}–{% elif v is boolean %}{{ t("value.true") if v else t("value.false") }}{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}<p>{{ t("compare.empty") }}</p><a href="/search" class="button mt-6">{{ t("cart.shop") }}</a>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("forgot.new") }} – {% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block main %}
+<div class="mx-auto max-w-md px-4 py-8">
+    <h1 class="mb-6 text-2xl font-bold">{{ t("forgot.new") }}</h1>
+    {% include "partials/error.html" %}
+    <form method="post" action="/account/reset" class="space-y-4">
+        {% include "partials/csrf.html" %}
+        <input type="hidden" name="token" value="{{ form.token }}">
+        <label class="block">{{ t("form.email") }}<input type="email" name="email" value="{{ form.email }}" required autocomplete="email" class="field w-full"></label>
+        <label class="block">{{ t("form.new_password") }}<input type="password" name="password" required minlength="8" autocomplete="new-password" class="field w-full"></label>
+        <button class="button w-full">{{ t("forgot.save") }}</button>
+    </form>
+    <a href="/account/forgot" class="link mt-4 inline-block text-sm">{{ t("forgot.again") }}</a>
+</div>
+{% endblock %}

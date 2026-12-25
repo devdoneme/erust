@@ -26,6 +26,16 @@
                         </form>
                     </li>
                 {% endfor %}
+                {% if gifts %}
+                    <li class="py-4"><details {{ 'open' if gift }}><summary class="cursor-pointer font-medium">{{ t("gift.title") }}</summary>
+                        <form method="post" action="/cart/gift" class="mt-3 grid gap-3 sm:grid-cols-2">
+                            {% include "partials/csrf.html" %}
+                            <label>{{ t("gift.sender") }}<input name="sender" value="{{ gift.sender }}" maxlength="200" class="field w-full"></label>
+                            <label>{{ t("gift.recipient") }}<input name="recipient" value="{{ gift.recipient }}" maxlength="200" class="field w-full"></label>
+                            <label class="sm:col-span-2">{{ t("gift.message") }}<textarea name="message" rows="3" maxlength="500" class="field w-full">{{ gift.message }}</textarea></label>
+                            <div class="sm:col-span-2"><button class="chip">{{ t("gift.save") }}</button></div>
+                        </form></details></li>
+                {% endif %}
             </ul>
             <aside class="mt-8 lg:mt-0">
                 {% include "partials/totals.html" %}

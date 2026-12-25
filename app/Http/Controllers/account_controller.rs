@@ -11,8 +11,73 @@ use serde::Deserialize;
 use crate::controllers::customer_controller as customer;
 use crate::controllers::storefront_controller::{cart_key, CUSTOMER_KEY as TOKEN_KEY};
 use crate::controllers::theme_controller as theme;
-use crate::services::{currency, downloads, ApiError, ApiResult};
+use crate::services::{checkout, currency, downloads, store, ApiError, ApiResult};
 
+/// Where to go after signing in.
+const NEXT_KEY: &str = "after_signin";
+
+/// The signed-in customer, with the headers the REST handlers want.
+pub(crate) async fn signed_in(session: &Session) -> Option<(i64, HeaderMap)> {
+    let token: String = session.get(TOKEN_KEY).await.ok().flatten()?;
+    let mut headers = HeaderMap::new();
+    headers.insert(header::AUTHORIZATION, format!("Bearer {token}").parse().ok()?);
+    let id = customer::customer_id(&headers).await.ok()?;
+    Some((id, headers))
+}
+
+/// To the sign-in page, and from there to `next`, a path of this shop.
+pub(crate) async fn ask_signin(session: &Session, next: &str) -> Response {
+    let _ = session.insert(NEXT_KEY, next).await;
+    theme::notice(session, "account.signin_first").await;
+    Redirect::to("/account").into_response()
+}
+
+/// Makes the session's cart the customer's. One they already have, from
+/// another device, takes in what is in the session's.
+pub(crate) async fn claim_cart(session: &Session, customer: i64) -> ApiResult<()> {
+    let key = cart_key().await?;
+    let website = store::current().await?.website_id;
+    let here: Option<String> = session.get(&key).await.ok().flatten();
+    let own: Option<(String,)> = sqlx::query_as("SELECT id FROM quotes WHERE customer_id = $1 AND is_active = 1 AND website_id = $2")
+        .bind(customer)
+        .bind(website)
+        .fetch_optional(pool()?)
+        .await?;
+    let Some((own,)) = own else {
+        if let Some(cart) = here {
+            sqlx::query("UPDATE quotes SET customer_id = $1 WHERE id = $2 AND is_active = 1 AND customer_id IS NULL AND website_id = $3")
+                .bind(customer)
+                .bind(cart)
+                .bind(website)
+                .execute(pool()?)
+                .await?;
+        }
+        return Ok(());
+    };
+    if let Some(cart) = here.filter(|cart| *cart != own) {
+        checkout::unhold(&cart).await?;
+        checkout::unhold(&own).await?;
+        let mut tx = pool()?.begin().await?;
+        // Only a guest's, and only once.
+        let taken = sqlx::query("UPDATE quotes SET is_active = 0 WHERE id = $1 AND is_active = 1 AND customer_id IS NULL AND website_id = $2")
+            .bind(&cart)
+            .bind(website)
+            .execute(&mut *tx)
+            .await?;
+        if taken.rows_affected() > 0 {
+            sqlx::query(
+                "INSERT INTO quote_items (quote_id, product_id, qty) SELECT $1, product_id, qty FROM quote_items WHERE quote_id = $2 \
+                 ON CONFLICT (quote_id, product_id) DO UPDATE SET qty = LEAST(quote_items.qty + excluded.qty, 10000)",
+            )
+            .bind(&own)
+            .bind(&cart)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+    }
+    session.insert(&key, own).await.map_err(|_| ApiError::bad_request("Could not start the session."))
+}
 
 /// `form` is what was typed, without the passwords.
 async fn signin_view(session: &Session, error: String, form: Value) -> ApiResult<Response> {
@@ -21,14 +86,10 @@ async fn signin_view(session: &Session, error: String, form: Value) -> ApiResult
 
 /// GET /account - the sign-in page until there is a valid token.
 pub async fn account(session: Session) -> ApiResult<Response> {
-    let token: Option<String> = session.get(TOKEN_KEY).await.ok().flatten();
-    let mut headers = HeaderMap::new();
-    if let Some(value) = token.and_then(|t| format!("Bearer {t}").parse().ok()) {
-        headers.insert(header::AUTHORIZATION, value);
-    }
-    let Ok(Json(me)) = customer::me(headers).await else {
+    let Some((_, headers)) = signed_in(&session).await else {
         return signin_view(&session, String::new(), json!({})).await;
     };
+    let Json(me) = customer::me(headers).await?;
 
     let rows: Vec<(i64, i64, String, String, i64)> = sqlx::query_as(
         "SELECT entity_id, order_grand_total_cents, order_currency_code, status, created_at FROM sales_orders \
@@ -65,21 +126,13 @@ async fn sign_in(session: &Session, email: String, password: String) -> ApiResul
     session.cycle_id().await.map_err(failed)?;
     session.insert(TOKEN_KEY, &token).await.map_err(failed)?;
 
-    // The cart filled before signing in becomes the customer's, unless the
-    // account already has an active one.
-    if let Some(cart) = session.get::<String>(&cart_key().await?).await.ok().flatten() {
-        sqlx::query(
-            "UPDATE quotes SET customer_id = (SELECT id FROM customers WHERE email = $1) \
-             WHERE id = $2 AND is_active = 1 AND customer_id IS NULL \
-             AND NOT EXISTS (SELECT 1 FROM quotes o JOIN customers c ON c.id = o.customer_id \
-                 WHERE c.email = $1 AND o.is_active = 1 AND o.website_id = quotes.website_id)",
-        )
-        .bind(email.trim())
-        .bind(cart)
-        .execute(pool()?)
-        .await?;
+    if let Some((customer, headers)) = signed_in(session).await {
+        claim_cart(session, customer).await?;
+        crate::controllers::shopper_controller::claim_compare(session, headers).await?;
     }
-    Ok(Redirect::to("/account").into_response())
+    // Back to what needed an account, if anything did. Only pages put it there.
+    let next: Option<String> = session.remove(NEXT_KEY).await.ok().flatten();
+    Ok(Redirect::to(next.as_deref().unwrap_or("/account")).into_response())
 }
 
 #[derive(Deserialize)]

@@ -27,5 +27,6 @@
         <button class="button flex-1" {{ 'disabled' if product.sold_out }} :disabled="!chosen || chosen.sold_out"
             x-text='chosen?.sold_out ? {{ t("product.sold_out")|tojson }} : chosen ? {{ t("product.add")|tojson }} : {{ t("product.not_made")|tojson }}'>{{ t("product.sold_out") if product.sold_out else t("product.add") }}</button>
     </div>
+    <p class="mt-4 flex gap-4" x-show="chosen?.sold_out" x-cloak><button form="alert-stock" class="link text-sm" @click="document.querySelector('#alert-stock [name=sku]').value = sku">{{ t("alert.stock") }}</button></p>
     <p class="mt-4 text-sm text-ink/70" x-show="chosen" x-cloak>{{ t("product.sku") }}: <span x-text="sku"></span></p>
 </form>

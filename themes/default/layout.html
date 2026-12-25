@@ -17,6 +17,7 @@
         <p class="bg-amber-300 px-4 py-2 text-center text-sm text-black">{{ t("preview.note", theme=theme) }} <a href="/admin/preview" class="font-semibold underline">{{ t("preview.end") }}</a></p>
     {% endif %}
     {% include "partials/header.html" %}
+    {% if notice %}<p class="border-b border-green-800/20 bg-green-700/10 px-4 py-3 text-center text-green-900" role="status">{{ t(notice) }}</p>{% endif %}
     <main id="main">{% block main %}{% endblock %}</main>
     {% include "partials/footer.html" %}
 </body>

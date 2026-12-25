@@ -370,6 +370,10 @@ pub async fn remove_coupon(Path(cart_id): Path<String>) -> ApiResult<Json<bool>>
     set_coupon(&cart_id, None).await
 }
 
+/// Magento's `general/country/optional_zip_countries`, and Vietnam, where
+/// hardly anyone knows theirs.
+pub(crate) const NO_POSTCODE: [&str; 6] = ["HK", "IE", "MO", "PA", "GB", "VN"];
+
 #[derive(Deserialize)]
 pub struct ShippingInformation {
     #[serde(rename = "addressInformation")]
@@ -408,9 +412,6 @@ pub async fn shipping_information(
     let mut info = body.address_information;
     let method = format!("{}_{}", info.shipping_carrier_code, info.shipping_method_code);
     let a = &info.shipping_address;
-    // Magento's `general/country/optional_zip_countries`, and Vietnam, where
-    // hardly anyone knows theirs.
-    const NO_POSTCODE: [&str; 6] = ["HK", "IE", "MO", "PA", "GB", "VN"];
     let postcode = if NO_POSTCODE.contains(&a.country_id.as_str()) { &a.city } else { &a.postcode };
     let required = [&a.firstname, &a.lastname, &a.city, postcode, &a.country_id, &a.telephone];
     if !a.email.contains('@')

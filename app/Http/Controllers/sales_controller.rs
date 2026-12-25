@@ -190,7 +190,7 @@ async fn write_gift(cart: &str, item: i64, gift: Gift) -> ApiResult<Json<bool>> 
     if done.rows_affected() == 0 { Err(ApiError::not_found("No such cart item.")) } else { Ok(Json(true)) }
 }
 
-async fn read_gifts(quote: &str) -> ApiResult<Vec<Value>> {
+pub(crate) async fn read_gifts(quote: &str) -> ApiResult<Vec<Value>> {
     let rows: Vec<(i64, String, String, String)> = sqlx::query_as(
         "SELECT item_id, sender, recipient, message FROM gift_messages WHERE quote_id = $1 \
          AND (item_id = 0 OR item_id IN (SELECT i.item_id FROM quote_items i WHERE i.quote_id = gift_messages.quote_id)) \

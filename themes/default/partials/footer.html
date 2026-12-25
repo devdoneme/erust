@@ -12,6 +12,7 @@
         <ul class="space-y-1">
             {% for link in settings.links %}{% if link.url %}<li><a href="{{ link.url }}" class="link">{{ link.label or link.url }}</a></li>{% endif %}{% endfor %}
             <li><a href="/account" class="link">{{ t("nav.account") }}</a></li>
+            <li><a href="/contact" class="link">{{ t("contact.title") }}</a></li>
             <li><a href="/store" class="link">{{ t("nav.store") }}</a></li>
         </ul>
     </div>

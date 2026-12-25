@@ -42,6 +42,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
         { path: 'sales_email/shipment/enabled', label: 'Email giao hàng', kind: 'switch' },
         { path: 'sales_email/creditmemo/enabled', label: 'Email hoàn tiền', kind: 'switch' },
         { path: 'checkout/options/enable_agreements', label: 'Bắt đồng ý điều khoản', kind: 'switch' },
+        { path: 'sales/gift_options/allow_order', label: 'Lời nhắn quà tặng', kind: 'switch', hint: 'Khách viết lời nhắn ở giỏ hàng' },
         { path: 'sendfriend/email/enabled', label: 'Gửi cho bạn bè', kind: 'switch' },
         { path: 'catalog/price/scope', label: 'Giá riêng theo website', kind: 'switch', everywhere: true },
     ] },

@@ -26,6 +26,7 @@ pub mod order_controller;
 pub mod pos_controller;
 pub mod rule_controller;
 pub mod sales_controller;
+pub mod shopper_controller;
 pub mod store_controller;
 pub mod storefront_controller;
 pub mod system_controller;

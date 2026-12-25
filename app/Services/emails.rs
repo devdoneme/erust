@@ -28,8 +28,12 @@ impl Mailable for OrderConfirmation {
     }
 }
 
+/// For customers and for admins.
 pub struct PasswordReset {
     pub token: String,
+    /// Where a new password is chosen.
+    pub link: String,
+    pub hours: i64,
 }
 
 impl Mailable for PasswordReset {
@@ -38,7 +42,13 @@ impl Mailable for PasswordReset {
     }
 
     fn html_body(&self) -> String {
-        format!("<p>Your password reset token, valid for 2 hours:</p><p><code>{}</code></p>", self.token)
+        format!(
+            "<p>Choose a new password here, within {} hours:</p><p><a href=\"{link}\">{link}</a></p>\
+             <p>Your password reset token:</p><p><code>{}</code></p><p>If you did not ask for this, nothing has changed.</p>",
+            self.hours,
+            self.token,
+            link = escape(&self.link),
+        )
     }
 }
 

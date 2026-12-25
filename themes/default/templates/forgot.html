@@ -1,0 +1,15 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("forgot.title") }} – {% endblock %}
+{% block main %}
+<div class="mx-auto max-w-md px-4 py-8">
+    <h1 class="mb-2 text-2xl font-bold">{{ t("forgot.title") }}</h1>
+    <p class="mb-6 text-ink/70">{{ t("forgot.intro") }}</p>
+    {% include "partials/error.html" %}
+    <form method="post" action="/account/forgot" class="space-y-4">
+        {% include "partials/csrf.html" %}
+        <label class="block">{{ t("form.email") }}<input type="email" name="email" value="{{ form.email }}" required autocomplete="email" class="field w-full"></label>
+        <button class="button w-full">{{ t("forgot.send") }}</button>
+    </form>
+    <a href="/account" class="link mt-4 inline-block text-sm">{{ t("forgot.back") }}</a>
+</div>
+{% endblock %}

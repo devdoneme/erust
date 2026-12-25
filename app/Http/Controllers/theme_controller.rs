@@ -22,6 +22,7 @@ use crate::services::{media, store, ApiError, ApiResult};
 const THEMES: &str = "Magento_Theme::theme";
 /// The theme an admin is looking at before publishing it.
 const PREVIEW_KEY: &str = "theme_preview";
+const NOTICE_KEY: &str = "notice";
 
 fn broken(error: String) -> ApiError {
     eprintln!("theme: {error}");
@@ -85,6 +86,11 @@ async fn section_data(kind: &str, settings: &Value, context: &Value) -> ApiResul
     })
 }
 
+/// Says `key` of the theme's texts once, on the next page.
+pub(crate) async fn notice(session: &Session, key: &str) {
+    let _ = session.insert(NOTICE_KEY, key).await;
+}
+
 /// `templates/{name}.html` with the sections chosen for that page.
 pub(crate) async fn page(session: &Session, name: &str, mut context: Value) -> ApiResult<Response> {
     let store = store::current().await?;
@@ -110,6 +116,8 @@ pub(crate) async fn page(session: &Session, name: &str, mut context: Value) -> A
         "cart_count": cart_count(session).await?,
         "signed_in": session.get::<String>(CUSTOMER_KEY).await.ok().flatten().is_some(),
         "csrf_token": larust_http::csrf::token(session).await,
+        "notice": session.remove::<String>(NOTICE_KEY).await.ok().flatten(),
+        "gifts": store.config("sales/gift_options/allow_order") == Some("1"),
     });
     let mut all = shared;
     if let (Some(all), Value::Object(own)) = (all.as_object_mut(), context) {

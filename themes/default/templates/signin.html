@@ -10,6 +10,7 @@
             <label class="block">{{ t("form.email") }}<input type="email" name="email" value="{{ '' if form.register else form.email }}" required autocomplete="email" class="field w-full"></label>
             <label class="block">{{ t("form.password") }}<input type="password" name="password" required autocomplete="current-password" class="field w-full"></label>
             <button class="button w-full">{{ t("account.signin") }}</button>
+            <a href="/account/forgot" class="link inline-block text-sm">{{ t("forgot.title") }}</a>
         </form>
         <form method="post" action="/account/register" class="space-y-4">
             <h2 class="text-2xl font-bold">{{ t("account.create") }}</h2>

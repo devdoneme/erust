@@ -1,0 +1,6 @@
+<nav class="mb-8 flex flex-wrap items-center gap-2 border-b border-ink/10 pb-4" aria-label="{{ t('account.title') }}">
+    {% for link in [("/account", "account.orders", ["account", "order"]), ("/account/addresses", "address.title", ["addresses"]), ("/wishlist", "wishlist.title", ["wishlist"]), ("/compare", "compare.title", ["compare"])] %}
+        <a href="{{ link[0] }}" class="chip {{ 'is-chosen' if page in link[2] }}" {{ 'aria-current="page"'|safe if page in link[2] }}>{{ t(link[1]) }}</a>
+    {% endfor %}
+    <form method="post" action="/account/logout" class="ml-auto">{% include "partials/csrf.html" %}<button class="chip">{{ t("account.signout") }}</button></form>
+</nav>
