@@ -3,6 +3,7 @@ mod support;
 use larust_support::axum::body::{to_bytes, Body};
 use larust_support::axum::http::{Request, StatusCode};
 use larust_support::axum::Router;
+use larust_support::orm::{pool, sqlx};
 use larust_support::serde_json::{self, json, Value};
 use tower::ServiceExt;
 
@@ -193,6 +194,71 @@ async fn groups_methods_and_customer_graphql() {
     assert_eq!(placed["payment"]["po_number"], "PO-7");
     assert_eq!(placed["shipping_method"], "tablerate_bestway");
     assert_eq!(placed["grand_total"], 104.0);
+
+    // --- the settings of payment methods ---
+    let set = |path: &str, value: &str| {
+        let body = json!({ "scope": "default", "scope_id": 0, "path": format!("payment/{path}"), "value": value });
+        let api = &api;
+        async move { api.call("PUT", "/V1/config", ADMIN, body).await.0 }
+    };
+    for (path, value) in [
+        ("checkmo/instructions", "x"), ("banktransfer/payable_to", "x"), ("checkmo/specificcountry", "VN,XX"), ("free/min_order_total", "1"),
+        ("checkmo/order_status", "complete"), ("free/order_status", "complete"), ("checkmo/title", " "), ("paypal/active", "1"), ("checkmo/min_order_total", "-1"),
+    ] {
+        assert_eq!(set(path, value).await, BAD, "{path}");
+    }
+    for (path, value) in [
+        ("banktransfer/active", "1"), ("banktransfer/title", "Bank <b>"), ("banktransfer/instructions", "Account 1\nBank <i>"), ("banktransfer/sort_order", "5"),
+        ("purchaseorder/sort_order", "9"), ("purchaseorder/min_order_total", "150"), ("checkmo/max_order_total", "150"), ("checkmo/sort_order", "7"),
+        ("checkmo/allowspecific", "1"), ("checkmo/specificcountry", "US,VN"), ("cashondelivery/active", "1"), ("cashondelivery/allowspecific", "1"),
+    ] {
+        assert_eq!(set(path, value).await, OK, "{path}");
+    }
+    let codes = |v: Value| v.as_array().unwrap().iter().map(|m| m["code"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (base, _) = api.guest("G-1", 1).await;
+    let offered = format!("{base}/payment-methods");
+    assert_eq!(codes(api.ok("GET", &offered, "", Value::Null).await), ["banktransfer"], "no country yet");
+    api.ok("POST", &format!("{base}/shipping-information"), "", ship_to("VN", "flatrate", "flatrate")).await;
+    let all = api.ok("GET", &offered, "", Value::Null).await;
+    assert_eq!(all[0]["title"], "Bank <b>");
+    assert_eq!(codes(all), ["banktransfer", "checkmo"], "one only for other countries, one only from 150");
+    let order = format!("{base}/order");
+    assert_eq!(api.call("PUT", &order, "", pay("cashondelivery")).await.0, BAD, "nowhere");
+    assert_eq!(api.call("PUT", &order, "", json!({ "paymentMethod": { "method": "purchaseorder", "po_number": "1" } })).await.0, BAD, "too little");
+    api.ok("POST", &format!("{base}/shipping-information"), "", ship_to("DE", "flatrate", "flatrate")).await;
+    assert_eq!(api.call("PUT", &order, "", pay("checkmo")).await.0, BAD, "not from there");
+    let id = api.ok("PUT", &order, "", pay("banktransfer")).await;
+    assert_eq!(set("banktransfer/instructions", "Changed").await, OK);
+    let placed = api.ok("GET", &format!("/V1/orders/{id}"), ADMIN, json!({})).await;
+    assert_eq!(placed["status"], "pending");
+    let info = placed["extension_attributes"]["payment_additional_info"].as_array().unwrap();
+    assert!(info.contains(&json!({ "key": "instructions", "value": "Account 1\nBank <i>" })), "as it was: {placed}");
+    let (base, _) = api.guest("G-1", 2).await;
+    api.ok("POST", &format!("{base}/shipping-information"), "", ship_to("VN", "flatrate", "flatrate")).await;
+    assert_eq!(codes(api.ok("GET", &format!("{base}/payment-methods"), "", Value::Null).await), ["banktransfer", "purchaseorder"]);
+
+    // Nothing to pay: only `free`, invoiced at once if so wished.
+    api.product("G-0", 0.0).await;
+    api.ok("PUT", "/V1/config", ADMIN, json!({ "scope": "default", "scope_id": 0, "path": "carriers/freeshipping/free_shipping_subtotal", "value": "0" })).await;
+    for (status, invoices) in [("pending", 0), ("processing", 1)] {
+        assert_eq!(set("free/order_status", status).await, OK);
+        let (base, _) = api.guest("G-0", 1).await;
+        api.ok("POST", &format!("{base}/shipping-information"), "", ship_to("VN", "freeshipping", "freeshipping")).await;
+        assert_eq!(codes(api.ok("GET", &format!("{base}/payment-methods"), "", Value::Null).await), ["free"]);
+        assert_eq!(api.call("PUT", &format!("{base}/order"), "", pay("banktransfer")).await.0, BAD);
+        let id = api.ok("PUT", &format!("{base}/order"), "", pay("free")).await;
+        assert_eq!(api.ok("GET", &format!("/V1/orders/{id}"), ADMIN, json!({})).await["status"], status);
+        let query = "SELECT COUNT(*) FROM sales_invoices WHERE order_id = $1";
+        let (count,): (i64,) = sqlx::query_as(query).bind(id.as_i64()).fetch_one(pool().unwrap()).await.unwrap();
+        assert_eq!(count, invoices);
+    }
+    assert_eq!(set("free/active", "0").await, OK);
+    let (base, _) = api.guest("G-0", 1).await;
+    api.ok("POST", &format!("{base}/shipping-information"), "", ship_to("VN", "freeshipping", "freeshipping")).await;
+    assert_eq!(api.ok("GET", &format!("{base}/payment-methods"), "", Value::Null).await, json!([]));
+    for path in ["checkmo/allowspecific", "checkmo/max_order_total"] {
+        assert_eq!(set(path, "0").await, OK);
+    }
 
     // --- a customer buys through GraphQL ---
     let item = added["data"]["addSimpleProductsToCart"]["cart"]["items"][0]["id"].clone();

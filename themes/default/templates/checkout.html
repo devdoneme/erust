@@ -17,7 +17,7 @@
                 <noscript><button class="chip">{{ t("cart.apply") }}</button></noscript>
             </form>
         {% endif %}
-        <form method="post" action="/checkout" class="space-y-8" x-data='{ country: {{ country|tojson }}, payment: {{ (form.payment or (cart.payments[0].code if cart.payments else ""))|tojson }}, sending: false, states: {{ countries|selectattr("available_regions")|map(attribute="id")|list|tojson }} }' @submit="sending = true">
+        <form method="post" action="/checkout" class="space-y-8" x-data='{ country: {{ country|tojson }}, payment: {{ (form.payment or (cart.payments[0].code if cart.payments else ""))|tojson }}, sending: false, states: {{ countries|selectattr("available_regions")|map(attribute="id")|list|tojson }}, codes: {{ cart.payments|map(attribute="code")|list|tojson }}, only: {{ cart.payments|map(attribute="countries")|list|tojson }}, can(code) { const own = this.only[this.codes.indexOf(code)] ?? []; return !own.length || own.includes(this.country) } }' x-effect="if (!can(payment)) payment = codes.find(c => can(c)) ?? ''" @submit="sending = true">
             {% include "partials/csrf.html" %}
             <fieldset class="grid gap-4 sm:grid-cols-2">
                 <legend class="mb-4 text-lg font-semibold">{{ t("checkout.who") }}</legend>
@@ -44,8 +44,15 @@
                 <legend class="mb-3 text-lg font-semibold">{{ t("checkout.payment") }}</legend>
                 {% for p in cart.payments %}
                     {% set key = "payment." ~ p.code %}
-                    <label class="option"><input type="radio" name="payment" value="{{ p.code }}" x-model="payment" required {{ 'checked' if form.payment == p.code or (not form.payment and loop.first) }} class="accent-brand"> {{ t(key) if t(key) != key else p.title }}</label>
+                    <div class="mb-2" x-show="can('{{ p.code }}')">
+                        <label class="option"><input type="radio" name="payment" value="{{ p.code }}" x-model="payment" :disabled="!can('{{ p.code }}')" required {{ 'checked' if form.payment == p.code or (not form.payment and loop.first) }} class="accent-brand"> {{ p.info.title or (t(key) if t(key) != key else p.title) }}</label>
+                        {% if p.info.instructions or p.info.payable_to or p.info.mailing_address %}
+                            {% set info = p.info %}
+                            <div class="mt-2 space-y-1 rounded-box bg-ink/4 px-4 py-3 text-sm" x-show="payment === '{{ p.code }}'">{% include "partials/payment_info.html" %}</div>
+                        {% endif %}
+                    </div>
                 {% endfor %}
+                <p x-show="!codes.some(c => can(c))" x-cloak class="text-red-800">{{ t("payment_info.none") }}</p>
                 {% if cart.payments|selectattr("code", "equalto", "purchaseorder")|list %}
                     <label class="mt-3 block" x-show="payment === 'purchaseorder'">{{ t("checkout.po_number") }}<input name="po_number" value="{{ form.po_number }}" class="field w-full"></label>
                 {% endif %}

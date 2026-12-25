@@ -142,13 +142,21 @@ async fn shoppers_pages() {
     an.done("/cart/gift", "sender=An&recipient=Bo&message=Happy+birthday", "/cart").await;
     assert!(an.get("/cart").await.contains("Happy birthday"));
     let order = format!("{PLACE}&email=an%40example.com&save_address=1");
+    run("INSERT INTO core_config_data (scope, scope_id, path, value) VALUES ('default', 0, 'payment/checkmo/title', 'By <check>'), \
+         ('default', 0, 'payment/checkmo/payable_to', 'The Shop'), ('default', 0, 'payment/checkmo/allowspecific', '1'), \
+         ('default', 0, 'payment/checkmo/specificcountry', 'VN')").await;
+    let page = an.get("/checkout").await;
+    assert!(page.contains("By &lt;check&gt;") && page.contains("The Shop"), "{page}");
+    let abroad = order.replace("country_id=VN", "country_id=DE&payment=checkmo&postcode=10115").replace("&save_address=1", "");
+    assert!(an.post("/checkout", &abroad).await.2.contains("The requested payment method is not available."));
     let (status, _, page) = an.post("/checkout", &order).await;
+    assert!(page.contains("The Shop"), "how to pay: {page}");
     assert!(status == SEEN && page.contains("Your order number is 1."), "{page}");
     assert_eq!(number("SELECT COUNT(*) FROM customer_addresses").await, 2, "kept");
     let page = an.get("/account").await;
     assert!(page.contains("/account/orders/1"), "{page}");
     let page = an.get("/account/orders/1").await;
-    assert!(page.contains("Joust Duffle Bag") && page.contains("$39.00") && page.contains("Happy birthday") && page.contains("1 Main"), "{page}");
+    assert!(page.contains("Joust Duffle Bag") && page.contains("$39.00") && page.contains("The Shop") && page.contains("Happy birthday") && page.contains("1 Main"), "{page}");
     assert_eq!(eve.send("GET", "/account/orders/1", "").await.0, StatusCode::NOT_FOUND);
     // Signed in before anything is in the cart: it is still the customer's.
     an.get("/product/2").await;

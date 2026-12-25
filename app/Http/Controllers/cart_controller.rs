@@ -308,9 +308,13 @@ pub async fn payment_methods(Path(cart_id): Path<String>) -> ApiResult<Json<Valu
 async fn payment_json(cart_id: &str) -> ApiResult<Value> {
     let (base, _) = checkout::cart_totals(cart_id).await?;
     let store = store::current().await?;
+    let (address,): (Option<String>,) =
+        sqlx::query_as("SELECT shipping_address FROM quotes WHERE id = $1").bind(cart_id).fetch_one(pool()?).await?;
+    let country = address.as_deref().and_then(checkout::country_of);
     Ok(methods::payments_for(&store, base.grand_total)
         .iter()
-        .map(|(code, title)| json!({ "code": code, "title": title }))
+        .filter(|p| p.is_for(country.as_deref()))
+        .map(|p| json!({ "code": p.code, "title": p.title }))
         .collect())
 }
 

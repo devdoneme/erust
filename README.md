@@ -190,7 +190,7 @@ The `Content-Currency` header or the `currency` cookie picks a currency.
   status, or CMS page. `/rest/all` needs an admin token.
 - Settings: `currency/options/base|default|allow`, `catalog/price/scope` (1 =
   prices per website), `general/locale/code`, `general/store_information/name`,
-  `web/unsecure/base_url`, `carriers/{code}/active`, `payment/{code}/active`,
+  `web/unsecure/base_url`, `carriers/{code}/active`, `payment/{code}/...`,
   `carriers/flatrate/price`, `carriers/freeshipping/free_shipping_subtotal`.
   Anything else is refused. The base currency and price scope are global.
 - Changing the base currency does not convert stored prices.
@@ -298,9 +298,21 @@ place `web` sells the web shop's own stock.
 
 `SHIPPING_METHODS` (default `flatrate`): `flatrate`, `freeshipping` (from
 `FREE_SHIPPING_CENTS`), `tablerate` (by order value, country and postcode).
-`PAYMENT_METHODS` (default `checkmo`): `checkmo`, `banktransfer`,
-`cashondelivery`, `purchaseorder`; `free` appears by itself for a zero total.
-All are offline: no payment gateway or carrier is contacted. When a cart stops
+`PAYMENT_METHODS` (default `checkmo`): Magento's offline methods `checkmo`,
+`banktransfer`, `cashondelivery` and `purchaseorder`. With nothing to pay, only
+`free` is offered.
+
+Each has Magento's settings, under **Cấu hình** or `payment/{code}/...` in
+`/V1/config`, also for a website or a store view: `active`, `title`,
+`sort_order`, `allowspecific` with `specificcountry` (by the shipping address),
+`min_order_total` and `max_order_total` (in the base currency), `instructions`
+(`banktransfer`, `cashondelivery`), `payable_to` and `mailing_address`
+(`checkmo`). What the shopper has to know is shown at checkout, after ordering,
+in the mail and with the order, where it stays as it was that day. A new order
+is `pending`; with `payment/free/order_status` = `processing`, orders with
+nothing to pay are invoiced at once.
+
+No payment gateway or carrier is contacted: PayPal and Braintree are not here. When a cart stops
 qualifying for its shipping method, ordering is refused until another is chosen.
 
 ## Reading an existing Magento database
@@ -426,7 +438,8 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | Catalog, Quote, Sales, Checkout | partial (above) |
 | Customer | partial: register, token, me, own cart, groups |
 | Tier prices | partial: fixed and percentage, per group; not for bundles |
-| OfflineShipping, OfflinePayments | partial (above) |
+| OfflinePayments, zero subtotal checkout | all methods and settings, except other statuses for new orders |
+| OfflineShipping | partial (above) |
 | Payment gateways, carrier integrations | not started |
 | Store, Directory (currencies) | partial (above); no rate import, order numbers or reviews per store, or per-view values of other attributes; page texts are not translated |
 | Admin users and ACL | partial: accounts, tokens, per-endpoint resources |

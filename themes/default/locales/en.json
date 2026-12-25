@@ -10,6 +10,7 @@
   "form": { "lastname": "Last name", "firstname": "First name", "telephone": "Telephone", "email": "Email", "street": "Street", "city": "City", "country": "Country", "region": "State / Province", "postcode": "Postcode", "password": "Password", "new_password": "Password (8 characters or more)", "optional": "optional" },
   "carrier": {},
   "payment": {},
+  "payment_info": {"payable_to": "Make the check payable to", "mailing_address": "Send the check to", "none": "There is no way to pay for this country yet."},
   "success": { "title": "Thank you for your purchase", "number": "Your order number is {number}.", "contact": "We will write to {email}.", "more": "Continue shopping" },
   "account": { "title": "My account", "signin": "Sign in", "create": "Create an account", "register": "Register", "signout": "Sign out", "orders": "My orders", "no_orders": "You have no orders yet.", "downloads": "My downloads", "not_yet": "not available", "signin_first": "Please sign in to continue." },
   "status": { "pending": "Pending", "processing": "Processing", "complete": "Complete", "holded": "On hold", "canceled": "Canceled", "closed": "Refunded" },

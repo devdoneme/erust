@@ -21,6 +21,7 @@ struct Order {
     shipping_address: String,
     payment_method: String,
     po_number: Option<String>,
+    payment_info: String,
     shipping_method: String,
     subtotal_cents: i64,
     shipping_cents: i64,
@@ -58,12 +59,19 @@ pub async fn show(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<Val
     .fetch_all(pool()?)
     .await?;
 
+    let info = crate::services::checkout::read_info(&order.payment_info);
     Ok(Json(json!({
         "entity_id": order.entity_id,
+        "extension_attributes": {
+            "payment_additional_info": info.as_object().into_iter().flatten().map(|(k, v)| json!({ "key": k, "value": v })).collect::<Vec<_>>(),
+        },
         "status": order.status,
         "customer_email": order.customer_email,
         "shipping_address": serde_json::from_str::<Value>(&order.shipping_address).unwrap_or_default(),
-        "payment": { "method": order.payment_method, "po_number": order.po_number },
+        "payment": {
+            "method": order.payment_method, "po_number": order.po_number,
+            "additional_information": info.as_object().into_iter().flatten().map(|(_, v)| v).collect::<Vec<_>>(),
+        },
         "shipping_method": order.shipping_method,
         "subtotal": money(order.order_subtotal_cents),
         "discount_amount": money(-order.order_discount_cents),

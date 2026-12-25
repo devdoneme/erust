@@ -27,6 +27,9 @@ const PAYMENTS: [(&str, &str); 4] = [
     ("purchaseorder", "Purchase Order"),
 ];
 
+/// For orders with nothing to pay.
+const FREE: (&str, &str) = ("free", "No Payment Information Required");
+
 fn names(key: &str, default: &str) -> Vec<String> {
     let value = larust_support::config_env::env(key);
     let value = if value.trim().is_empty() { default } else { value.as_str() };
@@ -55,30 +58,90 @@ pub fn carriers(store: &Store) -> Vec<Carrier> {
     found
 }
 
-/// Enabled payment methods as (code, title), in the configured order.
-pub fn payments(store: &Store) -> Vec<(&'static str, &'static str)> {
-    let listed = names("PAYMENT_METHODS", "checkmo");
-    let mut found: Vec<_> =
-        PAYMENTS.iter().filter(|p| active(store, "payment", p.0, &listed)).copied().collect();
-    found.sort_by_key(|p| position(&listed, p.0));
-    found
+/// A way to pay, as this store offers it.
+pub struct Offer {
+    pub code: &'static str,
+    /// The shop's own title, or else Magento's.
+    pub title: String,
+    /// Only for orders to these countries; empty is everywhere.
+    pub countries: Vec<String>,
+    /// What the shopper has to know, as kept with the order: `title` when it
+    /// is the shop's own, `instructions`, `payable_to` and `mailing_address`.
+    pub info: Value,
 }
 
-/// Whether `code` is a carrier or payment method, for checking settings.
-pub fn is_known(section: &str, code: &str) -> bool {
-    match section {
-        "carriers" => CARRIERS.iter().any(|c| c.0 == code),
-        _ => PAYMENTS.iter().any(|p| p.0 == code),
+impl Offer {
+    fn read(store: &Store, code: &'static str, title: &str) -> Self {
+        let set = |name: &str| store.config(&format!("payment/{code}/{name}")).map(str::trim).filter(|v| !v.is_empty());
+        let countries = match set("allowspecific") {
+            // None chosen is nowhere, as in Magento.
+            Some("1") => set("specificcountry").unwrap_or("-").split(',').map(|c| c.trim().to_string()).collect(),
+            _ => Vec::new(),
+        };
+        let mut info = larust_support::serde_json::Map::new();
+        for name in ["title", "instructions", "payable_to", "mailing_address"] {
+            if let Some(value) = set(name) {
+                info.insert(name.into(), json!(value));
+            }
+        }
+        Self { code, title: set("title").unwrap_or(title).into(), countries, info: Value::Object(info) }
+    }
+
+    pub fn is_for(&self, country: Option<&str>) -> bool {
+        self.countries.is_empty() || country.is_some_and(|c| self.countries.iter().any(|own| own == c))
     }
 }
 
-/// What can pay for a cart: a total of zero also allows `free`, as in Magento.
-pub fn payments_for(store: &Store, grand_total: i64) -> Vec<(&'static str, &'static str)> {
-    let mut methods = payments(store);
+/// What can pay for a cart with this total in the base currency, in the
+/// store's order. As in Magento, nothing to pay leaves only `free`.
+pub fn payments_for(store: &Store, grand_total: i64) -> Vec<Offer> {
     if grand_total == 0 {
-        methods.insert(0, ("free", "No Payment Information Required"));
+        let on = store.config("payment/free/active") != Some("0");
+        return on.then(|| Offer::read(store, FREE.0, FREE.1)).into_iter().collect();
     }
-    methods
+    let listed = names("PAYMENT_METHODS", "checkmo");
+    let limit = |code: &str, name: &str| store.config_cents(&format!("payment/{code}/{name}")).filter(|cents| *cents > 0);
+    let mut found: Vec<_> = PAYMENTS
+        .iter()
+        .filter(|p| active(store, "payment", p.0, &listed))
+        .filter(|p| limit(p.0, "min_order_total").is_none_or(|least| grand_total >= least))
+        .filter(|p| limit(p.0, "max_order_total").is_none_or(|most| grand_total <= most))
+        .collect();
+    found.sort_by_key(|p| {
+        let order: Option<i64> = store.config(&format!("payment/{}/sort_order", p.0)).and_then(|v| v.parse().ok());
+        (order.unwrap_or(0), position(&listed, p.0))
+    });
+    found.into_iter().map(|p| Offer::read(store, p.0, p.1)).collect()
+}
+
+/// Whether an order with nothing to pay is invoiced at once.
+pub fn free_is_invoiced(store: &Store) -> bool {
+    store.config("payment/free/order_status") == Some("processing")
+}
+
+/// Whether `payment/{code}/{name}` can be set to `value`.
+pub fn is_payment_setting(code: &str, name: &str, value: &str) -> bool {
+    if code != FREE.0 && !PAYMENTS.iter().any(|p| p.0 == code) {
+        return false;
+    }
+    let text = |most: usize| !value.trim().is_empty() && value.chars().count() <= most;
+    match (code, name) {
+        (_, "active" | "allowspecific") => value == "0" || value == "1",
+        (_, "title") => text(255) && !value.contains('\n'),
+        (_, "specificcountry") => value.split(',').all(|c| super::exchange::country(c.trim()).is_some_and(|known| known == c.trim())),
+        (_, "sort_order") => value.parse().is_ok_and(|v: i64| (0..=9999).contains(&v)),
+        ("free", "order_status") => value == "pending" || value == "processing",
+        ("free", _) => false,
+        (_, "min_order_total" | "max_order_total") => value.parse::<f64>().is_ok_and(|v| (0.0..=1_000_000_000_000.0).contains(&v)),
+        ("banktransfer" | "cashondelivery", "instructions") | ("checkmo", "mailing_address") => text(2000),
+        ("checkmo", "payable_to") => text(255),
+        _ => false,
+    }
+}
+
+/// Whether `code` is a carrier, for checking settings.
+pub fn is_carrier(code: &str) -> bool {
+    CARRIERS.iter().any(|c| c.0 == code)
 }
 
 /// A misspelt method should stop the boot, not silently disappear.

@@ -13,6 +13,7 @@ interface Item {
 interface Detail {
     entity_id: number; status: string; customer_email: string; order_currency_code: string; shipping_method: string;
     shipping_address: Record<string, unknown>; payment: { method: string; po_number?: string };
+    extension_attributes?: { payment_additional_info?: { key: string; value: string }[] };
     subtotal: number; discount_amount: number; tax_amount: number; shipping_amount: number; grand_total: number; items: Item[];
 }
 interface Comment { entity_id: number; status: string; comment: string; created_at: number }
@@ -37,6 +38,9 @@ function Quantities({ items, left }: { items: Item[]; left: (i: Item) => number 
 type Qty = Record<string, number | null>;
 interface Action { qty: Qty; notify?: boolean; carrier?: string; track?: string; shipping?: number; more?: number; less?: number; restock?: boolean }
 const chosen = (qty: Qty = {}) => Object.entries(qty).filter(([, n]) => n).map(([id, n]) => ({ order_item_id: Number(id), qty: n }));
+
+/** What the shop said about the payment when the order was placed. */
+const INFO: Record<string, string> = { title: 'Tên đã hiện cho khách', instructions: 'Hướng dẫn thanh toán', payable_to: 'Người nhận séc', mailing_address: 'Gửi séc đến' };
 
 export default function Order() {
     const { id } = useParams();
@@ -158,6 +162,9 @@ export default function Order() {
                         <Descriptions.Item label="Thanh toán">
                             {(PAYMENTS[order.payment.method] ?? order.payment.method) + (order.payment.po_number ? ` (${order.payment.po_number})` : '')}
                         </Descriptions.Item>
+                        {order.extension_attributes?.payment_additional_info?.map(({ key, value }) => (
+                            <Descriptions.Item key={key} label={INFO[key] ?? key}><span style={{ whiteSpace: 'pre-line' }}>{value}</span></Descriptions.Item>
+                        ))}
                         <Descriptions.Item label="Địa chỉ giao">{address(order.shipping_address) || '—'}</Descriptions.Item>
                         <Descriptions.Item label="Vận chuyển">{SHIPPING[order.shipping_method] ?? (order.shipping_method || '—')}</Descriptions.Item>
                     </Descriptions>

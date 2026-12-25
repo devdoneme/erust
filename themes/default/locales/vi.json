@@ -10,6 +10,7 @@
   "form": { "lastname": "Họ", "firstname": "Tên", "telephone": "Số điện thoại", "email": "Email", "street": "Địa chỉ (số nhà, đường, phường/xã)", "city": "Tỉnh / Thành phố", "country": "Quốc gia", "region": "Bang / Tỉnh", "postcode": "Mã bưu chính", "password": "Mật khẩu", "new_password": "Mật khẩu (từ 8 ký tự)", "optional": "không bắt buộc" },
   "carrier": { "flatrate": "Giao hàng tiêu chuẩn", "freeshipping": "Miễn phí giao hàng", "tablerate": "Giao hàng theo khu vực" },
   "payment": { "checkmo": "Séc / lệnh chuyển tiền", "banktransfer": "Chuyển khoản ngân hàng", "cashondelivery": "Thanh toán khi nhận hàng (COD)", "purchaseorder": "Đơn mua hàng", "free": "Không cần thanh toán" },
+  "payment_info": {"payable_to": "Người nhận séc", "mailing_address": "Gửi séc đến", "none": "Chưa có cách thanh toán cho quốc gia này."},
   "success": { "title": "Cảm ơn bạn đã đặt hàng", "number": "Mã đơn hàng của bạn là {number}.", "contact": "Chúng tôi sẽ liên hệ qua {email}.", "more": "Tiếp tục mua sắm" },
   "account": { "title": "Tài khoản của tôi", "signin": "Đăng nhập", "create": "Tạo tài khoản", "register": "Đăng ký", "signout": "Đăng xuất", "orders": "Đơn hàng của tôi", "no_orders": "Bạn chưa có đơn hàng nào.", "downloads": "Tệp tải về", "not_yet": "chưa tải được", "signin_first": "Vui lòng đăng nhập để tiếp tục." },
   "status": { "pending": "Chờ xử lý", "processing": "Đang xử lý", "complete": "Hoàn tất", "holded": "Tạm giữ", "canceled": "Đã hủy", "closed": "Đã hoàn tiền" },

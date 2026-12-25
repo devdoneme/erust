@@ -1,13 +1,28 @@
 import { useEffect, useState } from 'react';
-import { PageContainer, ProCard, ProForm, ProFormDigit, ProFormSelect, ProFormText } from '@ant-design/pro-components';
+import { PageContainer, ProCard, ProForm, ProFormDigit, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
 import { Alert, App, Select, Spin } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { get, message as text, put } from '../api';
 
 interface Setting { scope: string; scope_id: number; path: string; value: string }
-interface Field { path: string; label: string; kind: 'text' | 'amount' | 'switch'; hint?: string; everywhere?: boolean; options?: { value: string; label: string }[]; several?: boolean }
+interface Field { path: string; label: string; kind: 'text' | 'area' | 'amount' | 'switch' | 'countries'; hint?: string; everywhere?: boolean; options?: { value: string; label: string }[]; several?: boolean }
 
 const MODES = [{ value: 'after_fail', label: 'Sau vài lần đăng nhập sai' }, { value: 'always', label: 'Luôn luôn' }];
+
+const where = (code: string): Field[] => [
+    { path: `payment/${code}/allowspecific`, label: 'Dùng cho', kind: 'text', options: [{ value: '0', label: 'Mọi quốc gia' }, { value: '1', label: 'Chỉ quốc gia đã chọn' }] },
+    { path: `payment/${code}/specificcountry`, label: 'Quốc gia đã chọn', kind: 'countries', several: true, hint: 'Theo địa chỉ giao hàng' },
+];
+/** Magento's settings of an offline payment method. */
+const paying = (code: string, title: string, own: Field[]) => ({ title: `Thanh toán: ${title}`, fields: [
+    { path: `payment/${code}/active`, label: 'Bật', kind: 'switch' },
+    { path: `payment/${code}/title`, label: 'Tên hiện cho khách', kind: 'text' },
+    ...own.map((f) => ({ ...f, path: `payment/${code}/${f.path}` })),
+    ...where(code),
+    { path: `payment/${code}/min_order_total`, label: 'Đơn từ', kind: 'amount', hint: 'Tổng đơn, theo tiền tệ gốc' },
+    { path: `payment/${code}/max_order_total`, label: 'Đơn đến', kind: 'amount', hint: 'Tổng đơn, theo tiền tệ gốc' },
+    { path: `payment/${code}/sort_order`, label: 'Thứ tự', kind: 'amount', hint: 'Số nhỏ đứng trước' },
+] as Field[] });
 
 const GROUPS: { title: string; fields: Field[] }[] = [
     { title: 'Cửa hàng', fields: [
@@ -27,11 +42,18 @@ const GROUPS: { title: string; fields: Field[] }[] = [
         { path: 'carriers/freeshipping/free_shipping_subtotal', label: 'Miễn phí từ', kind: 'amount' },
         { path: 'carriers/tablerate/active', label: 'Theo bảng phí', kind: 'switch' },
     ] },
-    { title: 'Thanh toán', fields: [
-        { path: 'payment/cashondelivery/active', label: 'Thu tiền khi giao (COD)', kind: 'switch' },
-        { path: 'payment/banktransfer/active', label: 'Chuyển khoản', kind: 'switch' },
-        { path: 'payment/checkmo/active', label: 'Séc / lệnh chuyển tiền', kind: 'switch' },
-        { path: 'payment/purchaseorder/active', label: 'Đơn mua hàng', kind: 'switch' },
+    paying('cashondelivery', 'Thu tiền khi giao (COD)', [{ path: 'instructions', label: 'Hướng dẫn cho khách', kind: 'area' }]),
+    paying('banktransfer', 'Chuyển khoản', [{ path: 'instructions', label: 'Hướng dẫn cho khách', kind: 'area', hint: 'Ngân hàng, số tài khoản, tên người nhận, nội dung chuyển khoản' }]),
+    paying('checkmo', 'Séc / lệnh chuyển tiền', [
+        { path: 'payable_to', label: 'Người nhận séc', kind: 'text' },
+        { path: 'mailing_address', label: 'Gửi séc đến', kind: 'area' },
+    ]),
+    paying('purchaseorder', 'Đơn mua hàng', []),
+    { title: 'Thanh toán: đơn 0 đồng', fields: [
+        { path: 'payment/free/active', label: 'Cho đặt đơn 0 đồng', kind: 'switch', hint: 'Mặc định bật' },
+        { path: 'payment/free/title', label: 'Tên hiện cho khách', kind: 'text' },
+        { path: 'payment/free/order_status', label: 'Trạng thái đơn mới', kind: 'text', options: [{ value: 'pending', label: 'Chờ xử lý' }, { value: 'processing', label: 'Đang xử lý, tự lập hóa đơn' }] },
+        ...where('free'),
     ] },
     { title: 'Bảo mật', fields: [
         { path: 'admin/security/lockout_failures', label: 'Khóa sau số lần sai mật khẩu', kind: 'amount', hint: 'Mặc định 6. 0 là không khóa', everywhere: true },
@@ -82,9 +104,12 @@ export default function Settings() {
     const scope = /^(websites|stores):\d+$/.test(asked) ? asked : 'default:0';
     const setScope = (to: string) => setQuery(to === 'default:0' ? {} : { scope: to }, { replace: true });
     const [error, setError] = useState('');
+    const [countries, setCountries] = useState<{ value: string; label: string }[]>([]);
     const load = () => get<Setting[]>('rest/config').then(setAll, (e) => setError(text(e)));
     useEffect(() => {
         void load();
+        get<{ id: string; full_name_locale?: string; full_name_english?: string }[]>('rest/directory/countries')
+            .then((all) => setCountries(all.map((c) => ({ value: c.id, label: c.full_name_locale || c.full_name_english || c.id }))), () => undefined);
         // Needs a right of its own; without it only the shared settings show.
         Promise.all([get<{ id: number; name: string }[]>('rest/store/websites'), get<{ id: number; name: string }[]>('rest/store/storeViews')]).then(([sites, views]) => {
             setScopes((s) => [
@@ -107,7 +132,8 @@ export default function Settings() {
 
     async function save(values: Values) {
         const changes = groups.flatMap((g) => g.fields)
-            .map((f) => ({ f, value: values[f.path] == null || values[f.path] === '' ? null : String(values[f.path]) }))
+            // Nothing chosen in a list is an empty text as well.
+            .map((f) => ({ f, value: String(values[f.path] ?? '') || null }))
             .filter(({ f, value }) => value !== (stored(f.path) ?? null));
         const failed: string[] = [];
         // One after another: a currency has to be allowed before it is the default.
@@ -135,6 +161,8 @@ export default function Settings() {
                             {g.fields.map((f) => {
                                 const shared = { name: f.path, label: f.label, tooltip: f.hint, placeholder: unset, width: 'md' as const };
                                 if (f.kind === 'amount') return <ProFormDigit key={f.path} {...shared} min={0} />;
+                                if (f.kind === 'countries') return <ProFormSelect key={f.path} {...shared} options={countries} mode="multiple" showSearch />;
+                                if (f.kind === 'area') return <ProFormTextArea key={f.path} {...shared} fieldProps={{ rows: 3, maxLength: 2000 }} />;
                                 if (f.options) return <ProFormSelect key={f.path} {...shared} options={f.options} mode={f.several ? 'multiple' : undefined} />;
                                 if (f.kind === 'switch') return <ProFormSelect key={f.path} {...shared} options={[{ value: '1', label: 'Bật' }, { value: '0', label: 'Tắt' }]} />;
                                 return <ProFormText key={f.path} {...shared} />;

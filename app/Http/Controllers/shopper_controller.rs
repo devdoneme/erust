@@ -16,7 +16,7 @@ use crate::controllers::theme_controller::{self as theme, notice};
 use crate::controllers::{address_controller as address, content_controller, engagement_controller as engagement, feed_controller, link_controller as link, sales_controller};
 use crate::models::product::COLUMNS;
 use crate::models::Product;
-use crate::services::{captcha, currency, listing, media, store, ApiError, ApiResult};
+use crate::services::{captcha, checkout, currency, listing, media, store, ApiError, ApiResult};
 
 fn to(path: &str) -> ApiResult<Response> {
     Ok(Redirect::to(path).into_response())
@@ -38,7 +38,7 @@ async fn sku_of(id: i64) -> ApiResult<String> {
 
 // --- orders ---
 
-type Order = (String, i64, String, String, String, String, i64, i64, i64, i64, i64, String, Option<String>);
+type Order = (String, i64, String, String, String, String, i64, i64, i64, i64, i64, String, Option<String>, String);
 
 /// GET /account/orders/{id} - one of the customer's own.
 pub async fn order(session: Session, Path(id): Path<i64>) -> ApiResult<Response> {
@@ -47,14 +47,14 @@ pub async fn order(session: Session, Path(id): Path<i64>) -> ApiResult<Response>
     };
     let found: Option<Order> = sqlx::query_as(
         "SELECT status, created_at, order_currency_code, shipping_address, payment_method, shipping_method, order_subtotal_cents, \
-         order_discount_cents, order_tax_cents, order_shipping_cents, order_grand_total_cents, quote_id, coupon_code \
+         order_discount_cents, order_tax_cents, order_shipping_cents, order_grand_total_cents, quote_id, coupon_code, payment_info \
          FROM sales_orders WHERE entity_id = $1 AND customer_id = $2",
     )
     .bind(id)
     .bind(customer)
     .fetch_optional(pool()?)
     .await?;
-    let Some((status, at, code, place, payment, shipping, subtotal, discount, tax, freight, total, quote, coupon)) = found else {
+    let Some((status, at, code, place, payment, shipping, subtotal, discount, tax, freight, total, quote, coupon, info)) = found else {
         return theme::or_missing(&session, Err(ApiError::not_found("Page not found."))).await;
     };
     let show = |cents: i64| currency::format(cents, &code);
@@ -78,7 +78,7 @@ pub async fn order(session: Session, Path(id): Path<i64>) -> ApiResult<Response>
     .await?;
     let gift = sales_controller::read_gifts(&quote).await?.into_iter().find(|g| g["item_id"] == 0);
     let page = json!({ "order": {
-        "id": id, "status": status, "created_at": at, "payment": payment, "coupon": coupon,
+        "id": id, "status": status, "created_at": at, "payment": payment, "payment_info": checkout::read_info(&info), "coupon": coupon,
         "carrier": shipping.split('_').next().unwrap_or_default(),
         "address": serde_json::from_str::<Value>(&place).unwrap_or_default(),
         "items": items.iter().map(|(sku, name, qty, price)| json!({

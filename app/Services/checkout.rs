@@ -1,5 +1,6 @@
 //! Quote -> order, the part of Magento_Quote / Magento_Sales that has to be
 //! atomic: one cart yields at most one order, and stock never goes negative.
+use larust_support::serde_json::{self, json, Value};
 use larust_support::orm::{pool, sqlx};
 
 use super::emails::{self, OrderConfirmation};
@@ -244,6 +245,16 @@ pub async fn cart_totals(quote_id: &str) -> ApiResult<(Totals, Totals)> {
 pub const IN_STORE: &str = "pos_instore";
 pub const POS_PAYMENT: &str = "pos";
 
+/// The country of an address as stored.
+pub fn country_of(address: &str) -> Option<String> {
+    serde_json::from_str::<Value>(address).ok()?["country_id"].as_str().map(str::to_string)
+}
+
+/// What an order says about its payment.
+pub fn read_info(stored: &str) -> Value {
+    serde_json::from_str(stored).unwrap_or_default()
+}
+
 pub struct Payment {
     pub method: String,
     pub po_number: Option<String>,
@@ -361,10 +372,14 @@ pub async fn place_in(
     if !shippable {
         return Err(ApiError::bad_request("The shipping method is not available. Choose another one."));
     }
-    if payment.method != POS_PAYMENT
-        && !methods::payments_for(store, totals.grand_total).iter().any(|(code, _)| *code == payment.method) {
-        return Err(ApiError::bad_request("The requested payment method is not available."));
-    }
+    let info = if in_store {
+        json!({})
+    } else {
+        let country = country_of(&address);
+        let offers = methods::payments_for(store, totals.grand_total);
+        let offer = offers.into_iter().find(|p| p.code == payment.method && p.is_for(country.as_deref()));
+        offer.ok_or_else(|| ApiError::bad_request("The requested payment method is not available."))?.info
+    };
     let po_number = payment.po_number.as_deref().map(str::trim).filter(|n| !n.is_empty());
     if payment.method == "purchaseorder" && po_number.is_none() {
         return Err(ApiError::bad_request("A purchase order number is required."));
@@ -374,10 +389,10 @@ pub async fn place_in(
          payment_method, subtotal_cents, shipping_cents, grand_total_cents, discount_cents, \
          customer_id, coupon_code, tax_cents, po_number, shipping_method, \
          store_id, base_currency_code, order_currency_code, base_to_order_rate_e12, order_subtotal_cents, \
-         order_discount_cents, order_tax_cents, order_shipping_cents, order_grand_total_cents, shipped, stock_location_id) \
+         order_discount_cents, order_tax_cents, order_shipping_cents, order_grand_total_cents, shipped, stock_location_id, payment_info) \
          SELECT id, 'pending', $1, $2, $3, $4, $5, $6, $7, customer_id, \
          CASE WHEN $8 > 0 THEN coupon_code END, $9, $10, CASE WHEN $11 = 1 THEN '' ELSE shipping_method END, \
-         $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, stock_location_id FROM quotes WHERE id = $22 RETURNING entity_id",
+         $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, stock_location_id, $22 FROM quotes WHERE id = $23 RETURNING entity_id",
     )
     .bind(email)
     .bind(address)
@@ -400,6 +415,7 @@ pub async fn place_in(
     .bind(shown.shipping)
     .bind(shown.grand_total)
     .bind(i64::from(is_virtual(&lines)))
+    .bind(info.to_string())
     .bind(quote_id)
     .fetch_one(&mut **tx)
     .await?;
@@ -453,14 +469,17 @@ pub async fn place_in(
             .await?;
     }
     price_rules::record_use(tx, order_id, &discount.rule_ids).await?;
+    if payment.method == "free" && methods::free_is_invoiced(store) {
+        super::fulfilment::invoice_in(tx, order_id, &[]).await?;
+    }
     Ok((order_id, shown))
 }
 
 /// What follows a committed order: the confirmation mail and the modules.
 pub async fn placed(order_id: i64) {
     let found = match pool() {
-        Ok(pool) => sqlx::query_as::<_, (String, i64, String)>(
-            "SELECT customer_email, order_grand_total_cents, order_currency_code FROM sales_orders WHERE entity_id = $1",
+        Ok(pool) => sqlx::query_as::<_, (String, i64, String, String)>(
+            "SELECT customer_email, order_grand_total_cents, order_currency_code, payment_info FROM sales_orders WHERE entity_id = $1",
         )
         .bind(order_id)
         .fetch_one(pool)
@@ -469,8 +488,8 @@ pub async fn placed(order_id: i64) {
         Err(_) => None,
     };
     // A sale in a shop may not have an address.
-    if let Some((email, total, code)) = found.filter(|f| !f.0.is_empty()) {
-        emails::send(&email, OrderConfirmation { order_id, grand_total: currency::format(total, &code) }).await;
+    if let Some((email, total, code, info)) = found.filter(|f| !f.0.is_empty()) {
+        emails::send(&email, OrderConfirmation { order_id, grand_total: currency::format(total, &code), payment: read_info(&info) }).await;
     }
     for module in crate::modules::enabled() {
         module.order_placed(order_id);

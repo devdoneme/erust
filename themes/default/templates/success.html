@@ -5,6 +5,11 @@
     <h1 class="text-2xl font-bold sm:text-3xl">{{ t("success.title") }}</h1>
     <p class="mt-4 text-lg">{{ t("success.number", number=order_id) }}</p>
     <p class="mt-2 text-ink/70">{{ t("success.contact", email=email) }}</p>
+    {% set info = payment.info %}
+    {% if info.instructions or info.payable_to or info.mailing_address %}
+        {% set key = "payment." ~ payment.code %}
+        <div class="mt-8 space-y-2 rounded-box bg-ink/4 p-5 text-left"><h2 class="font-semibold">{{ info.title or t(key) }}</h2>{% include "partials/payment_info.html" %}</div>
+    {% endif %}
     <a href="/" class="button mt-8">{{ t("success.more") }}</a>
 </div>
 {% endblock %}

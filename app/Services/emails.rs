@@ -7,11 +7,12 @@ pub fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-/// Bodies only ever contain numbers, currency symbols and our own tokens, so nothing to escape.
 pub struct OrderConfirmation {
     pub order_id: i64,
     /// With its currency symbol.
     pub grand_total: String,
+    /// What the shop says about the payment; its own text, so escaped.
+    pub payment: larust_support::serde_json::Value,
 }
 
 impl Mailable for OrderConfirmation {
@@ -20,11 +21,13 @@ impl Mailable for OrderConfirmation {
     }
 
     fn html_body(&self) -> String {
-        format!(
-            "<p>Thank you for your order #{}.</p><p>Total: {}</p>",
-            self.order_id,
-            self.grand_total
-        )
+        let mut body = format!("<p>Thank you for your order #{}.</p><p>Total: {}</p>", self.order_id, self.grand_total);
+        for (name, label) in [("title", "Payment: "), ("payable_to", "Make the check payable to: "), ("mailing_address", "Send the check to: "), ("instructions", "")] {
+            if let Some(text) = self.payment[name].as_str() {
+                body.push_str(&format!("<p>{label}{}</p>", escape(text).replace('\n', "<br>")));
+            }
+        }
+        body
     }
 }
 

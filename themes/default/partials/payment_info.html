@@ -1,0 +1,4 @@
+{# What the shop says about a way to pay: `info` as kept with the order. #}
+{% if info.instructions %}<p class="whitespace-pre-line">{{ info.instructions }}</p>{% endif %}
+{% if info.payable_to %}<p>{{ t("payment_info.payable_to") }}: <strong>{{ info.payable_to }}</strong></p>{% endif %}
+{% if info.mailing_address %}<p>{{ t("payment_info.mailing_address") }}:</p><p class="whitespace-pre-line">{{ info.mailing_address }}</p>{% endif %}

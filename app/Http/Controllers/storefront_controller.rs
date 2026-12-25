@@ -354,7 +354,10 @@ async fn cart_context(session: &Session) -> ApiResult<Option<Value>> {
     let choice = |code: &str, title: &str| json!({ "code": code, "title": title });
     let carriers: Vec<Value> =
         if nothing_to_ship { Vec::new() } else { methods::carriers(&store).iter().map(|c| choice(c.0, c.2)).collect() };
-    let payments: Vec<Value> = methods::payments_for(&store, cents).iter().map(|p| choice(p.0, p.1)).collect();
+    let payments: Vec<Value> = methods::payments_for(&store, cents)
+        .iter()
+        .map(|p| json!({ "code": p.code, "title": p.title, "countries": p.countries, "info": p.info }))
+        .collect();
     let Json(wanted) = agreements().await?;
     let manual: Vec<&Value> = wanted.as_array().into_iter().flatten().filter(|a| a["mode"] == "manual").collect();
     Ok(Some(json!({
@@ -513,6 +516,7 @@ pub async fn checkout(session: Session, Form(f): Form<CheckoutForm>) -> ApiResul
     };
     // Whether one is needed is for the cart to say: a virtual one is not shipped.
     let (carrier, method) = carrier.map(|c| (c.0, c.1)).unwrap_or_default();
+    let country = f.country_id.to_string();
     let shipping = serde_json::from_value(json!({ "addressInformation": {
         "shipping_address": {
             "email": f.email.as_str(), "firstname": f.firstname, "lastname": f.lastname,
@@ -526,7 +530,14 @@ pub async fn checkout(session: Session, Form(f): Form<CheckoutForm>) -> ApiResul
         return checkout_page(&session, error.1, typed).await;
     }
     let agreed: Vec<i64> = f.agree.iter().flat_map(|ids| ids.split(',')).filter_map(|id| id.parse().ok()).collect();
-    let payment = f.payment.or_else(|| methods::payments(&store).first().map(|p| p.0.to_string()));
+    let payment = match f.payment {
+        Some(chosen) => chosen,
+        None => {
+            let (totals, _) = crate::services::checkout::cart_totals(&cart_id).await?;
+            let offers = methods::payments_for(&store, totals.grand_total);
+            offers.iter().find(|p| p.is_for(Some(&country))).map(|p| p.code.to_string()).unwrap_or_default()
+        }
+    };
     let payment = serde_json::from_value(json!({ "paymentMethod": {
         "method": payment, "po_number": f.po_number,
         "extension_attributes": { "agreement_ids": agreed },
@@ -544,7 +555,10 @@ pub async fn checkout(session: Session, Form(f): Form<CheckoutForm>) -> ApiResul
                     }
                 }
             }
-            theme::page(&session, "success", json!({ "order_id": order_id, "email": f.email })).await
+            let (code, info): (String, String) =
+                sqlx::query_as("SELECT payment_method, payment_info FROM sales_orders WHERE entity_id = $1").bind(order_id).fetch_one(pool()?).await?;
+            let payment = json!({ "code": code, "info": crate::services::checkout::read_info(&info) });
+            theme::page(&session, "success", json!({ "order_id": order_id, "email": f.email, "payment": payment })).await
         }
         Err(error) => checkout_page(&session, error.1, typed).await,
     }

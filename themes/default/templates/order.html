@@ -17,7 +17,8 @@
             <div><h2 class="mb-1 font-semibold">{{ t("checkout.where") }}</h2>
                 <address class="text-ink/80 not-italic">{{ (a.lastname ~ " " ~ a.firstname) if lang == "vi" else (a.firstname ~ " " ~ a.lastname) }}<br>{{ a.street|join(", ") }}<br>{{ a.city }}{{ ", " ~ a.region if a.region }}{{ " " ~ a.postcode if a.postcode }}, {{ a.country_id }}<br>{{ a.telephone }}</address></div>
             {% if order.carrier %}<p><strong>{{ t("checkout.shipping") }}:</strong> {{ t(carrier) if t(carrier) != carrier else order.carrier }}</p>{% endif %}
-            <p><strong>{{ t("checkout.payment") }}:</strong> {{ t(payment) if t(payment) != payment else order.payment }}</p>
+            <p><strong>{{ t("checkout.payment") }}:</strong> {{ order.payment_info.title or (t(payment) if t(payment) != payment else order.payment) }}</p>
+            {% set info = order.payment_info %}{% include "partials/payment_info.html" %}
             {% if order.gift %}<div><h2 class="mb-1 font-semibold">{{ t("gift.title") }}</h2><p class="whitespace-pre-line text-ink/80">{{ order.gift.recipient }}: {{ order.gift.message }} – {{ order.gift.sender }}</p></div>{% endif %}
         </div>
         <div>{% include "partials/totals.html" %}</div>

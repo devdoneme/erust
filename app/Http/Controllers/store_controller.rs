@@ -543,9 +543,8 @@ fn valid_setting(path: &str, value: &str) -> bool {
         }
         "carriers/flatrate/price" | "carriers/freeshipping/free_shipping_subtotal" => amount(),
         _ => match path.split('/').collect::<Vec<_>>()[..] {
-            [section @ ("carriers" | "payment"), code, "active"] => {
-                methods::is_known(section, code) && (value == "0" || value == "1")
-            }
+            ["carriers", code, "active"] => methods::is_carrier(code) && (value == "0" || value == "1"),
+            ["payment", code, name] => methods::is_payment_setting(code, name, value),
             _ => false,
         },
     }
