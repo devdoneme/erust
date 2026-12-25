@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::middleware::admin::{allowed, authorize, username};
 use crate::modules;
 use crate::services::operations::{self, Outcome, Task};
-use crate::services::{acl, cache, channels, exchange, meili, opensearch, price_rules, token, ApiError, ApiResult};
+use crate::services::{acl, cache, channels, exchange, meili, opensearch, price_rules, tax, token, ApiError, ApiResult};
 
 const IMPORT: &str = "Magento_ImportExport::import";
 const EXPORT: &str = "Magento_ImportExport::export";
@@ -161,33 +161,44 @@ pub async fn operation(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Jso
 
 #[derive(Deserialize)]
 pub struct TaxRate {
+    /// Of the rate to change.
+    id: Option<i64>,
     country: String,
+    #[serde(default)]
+    region: String,
+    #[serde(default)]
+    postcode: String,
     /// In percent.
     rate: f64,
 }
 
 pub async fn tax_rates(headers: HeaderMap) -> ApiResult<Json<Value>> {
     authorize(&headers, TAX).await?;
-    let rows: Vec<(String, i64)> =
-        sqlx::query_as("SELECT country_id::TEXT, rate_bp FROM tax_rates ORDER BY country_id").fetch_all(pool()?).await?;
-    Ok(Json(rows.into_iter().map(|(country, bp)| json!({ "country": country, "rate": bp as f64 / 100.0 })).collect()))
+    Ok(Json(tax::all().await?.into_iter().map(|(id, country, region, postcode, _, _, ppm)| {
+        json!({ "id": id, "country": country, "region": region, "postcode": postcode, "rate": tax::percent(ppm) })
+    }).collect()))
 }
 
+/// PUT tax-rates - one rate for each place.
 pub async fn save_tax_rate(headers: HeaderMap, Json(t): Json<TaxRate>) -> ApiResult<Json<bool>> {
     authorize(&headers, TAX).await?;
-    let country = exchange::country(&t.country).ok_or_else(|| bad("The country isn't available."))?;
-    let bp = exchange::rate(&t.rate.to_string()).ok_or_else(|| bad("The rate must be a number from 0 to 100."))?;
-    sqlx::query("INSERT INTO tax_rates (country_id, rate_bp) VALUES ($1, $2) ON CONFLICT (country_id) DO UPDATE SET rate_bp = excluded.rate_bp")
-        .bind(country)
-        .bind(bp)
-        .execute(pool()?)
-        .await?;
+    let place = tax::Place::read(&t.country, &t.region, &t.postcode).map_err(|e| bad(&format!("Tax rate: {e}.")))?;
+    let ppm = tax::parse(&t.rate.to_string()).ok_or_else(|| bad("The rate must be a number from 0 to 100."))?;
+    let mut tx = pool()?.begin().await?;
+    if let Some(id) = t.id {
+        let done = sqlx::query("DELETE FROM tax_rates WHERE id = $1").bind(id).execute(&mut *tx).await?;
+        let _ = found(done.rows_affected())?;
+    }
+    if !tax::save(&mut tx, &place, ppm).await? {
+        return Err(bad("There is already a rate for this place."));
+    }
+    tx.commit().await?;
     Ok(Json(true))
 }
 
-pub async fn delete_tax_rate(headers: HeaderMap, Path(country): Path<String>) -> ApiResult<Json<bool>> {
+pub async fn delete_tax_rate(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
     authorize(&headers, TAX).await?;
-    let done = sqlx::query("DELETE FROM tax_rates WHERE country_id = $1").bind(country).execute(pool()?).await?;
+    let done = sqlx::query("DELETE FROM tax_rates WHERE id = $1").bind(id).execute(pool()?).await?;
     found(done.rows_affected())
 }
 

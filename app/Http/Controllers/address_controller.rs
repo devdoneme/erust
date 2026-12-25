@@ -10,7 +10,7 @@ use serde::Deserialize;
 use crate::controllers::customer_controller::customer_id;
 use crate::services::emails::{self, PasswordReset};
 use crate::services::token::{digest, now};
-use crate::services::{ApiError, ApiResult};
+use crate::services::{tax, ApiError, ApiResult};
 
 const RESET_SECONDS: i64 = 2 * 3600;
 
@@ -27,6 +27,7 @@ struct Address {
     city: String,
     postcode: String,
     country_id: String,
+    region: Option<String>,
     telephone: String,
 }
 
@@ -38,9 +39,10 @@ pub async fn add(headers: HeaderMap, Json(body): Json<SaveAddress>) -> ApiResult
     if required.iter().any(|v| v.trim().is_empty() || v.len() > 500) {
         return Err(ApiError::bad_request("The address is incomplete."));
     }
+    let (_, region) = tax::address_region(&a.country_id, None, a.region.as_deref()).await?;
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO customer_addresses (customer_id, firstname, lastname, street, city, postcode, \
-         country_id, telephone) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+         country_id, telephone, region) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     )
     .bind(customer)
     .bind(a.firstname)
@@ -50,26 +52,27 @@ pub async fn add(headers: HeaderMap, Json(body): Json<SaveAddress>) -> ApiResult
     .bind(a.postcode)
     .bind(a.country_id)
     .bind(a.telephone)
+    .bind(region)
     .fetch_one(pool()?)
     .await?;
     Ok(Json(id))
 }
 
-type Row = (i64, String, String, String, String, String, String, String);
+type Row = (i64, String, String, String, String, String, String, String, String);
 
 pub async fn list(headers: HeaderMap) -> ApiResult<Json<Value>> {
     let customer = customer_id(&headers).await?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, firstname, lastname, street, city, postcode, country_id, telephone \
+        "SELECT id, firstname, lastname, street, city, postcode, country_id, region, telephone \
          FROM customer_addresses WHERE customer_id = $1 ORDER BY id",
     )
     .bind(customer)
     .fetch_all(pool()?)
     .await?;
-    Ok(Json(rows.into_iter().map(|(id, firstname, lastname, street, city, postcode, country_id, telephone)| {
+    Ok(Json(rows.into_iter().map(|(id, firstname, lastname, street, city, postcode, country_id, region, telephone)| {
         json!({ "id": id, "firstname": firstname, "lastname": lastname,
             "street": street.split('\n').collect::<Vec<_>>(), "city": city,
-            "postcode": postcode, "country_id": country_id, "telephone": telephone })
+            "postcode": postcode, "country_id": country_id, "region": region, "telephone": telephone })
     }).collect()))
 }
 

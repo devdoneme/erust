@@ -82,7 +82,7 @@ pub fn lists() -> Router {
         .get("/admin/system/operations/{id}", system::operation)
         .get("/admin/system/tax-rates", system::tax_rates)
         .put("/admin/system/tax-rates", system::save_tax_rate)
-        .delete("/admin/system/tax-rates/{country}", system::delete_tax_rate)
+        .delete("/admin/system/tax-rates/{id}", system::delete_tax_rate)
         .get("/admin/system/schedules", system::schedules)
         .post("/admin/system/schedules", system::create_schedule)
         .put("/admin/system/schedules/{id}", system::update_schedule)

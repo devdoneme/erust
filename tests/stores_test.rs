@@ -190,7 +190,7 @@ async fn websites_store_views_and_currencies() {
     api.ok("DELETE", "", "/V1/catalogRules/1", json!({})).await;
 
     // --- an order in yen: 3 x 19.99 USD, 10% off, 7% tax, 5.00 each to ship ---
-    larust_support::orm::sqlx::query("INSERT INTO tax_rates (country_id, rate_bp) VALUES ('VN', 700)")
+    larust_support::orm::sqlx::query("INSERT INTO tax_rates (country_id, rate_ppm) VALUES ('VN', 70000)")
         .execute(larust_support::orm::pool().unwrap()).await.unwrap();
     api.ok("POST", "", "/V1/salesRules", json!({ "rule": { "name": "JP10", "simple_action": "by_percent",
         "discount_amount": 10, "website_ids": [japan] } })).await;

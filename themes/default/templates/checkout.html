@@ -6,7 +6,7 @@
     <h1 class="mb-6 text-2xl font-bold">{{ t("checkout.title") }}</h1>
     {% include "partials/error.html" %}
     <div class="gap-10 lg:grid lg:grid-cols-[1fr_22rem]">
-        <form method="post" action="/checkout" class="space-y-8" x-data='{ country: {{ country|tojson }}, payment: {{ (form.payment or (cart.payments[0].code if cart.payments else ""))|tojson }}, sending: false }' @submit="sending = true">
+        <form method="post" action="/checkout" class="space-y-8" x-data='{ country: {{ country|tojson }}, payment: {{ (form.payment or (cart.payments[0].code if cart.payments else ""))|tojson }}, sending: false, states: {{ countries|selectattr("available_regions")|map(attribute="id")|list|tojson }} }' @submit="sending = true">
             {% include "partials/csrf.html" %}
             <fieldset class="grid gap-4 sm:grid-cols-2">
                 <legend class="mb-4 text-lg font-semibold">{{ t("checkout.who") }}</legend>
@@ -22,6 +22,14 @@
                 <label>{{ t("form.country") }}
                     <select name="country_id" x-model="country" autocomplete="country" class="field w-full">
                         {% for c in countries %}<option value="{{ c.id }}" {{ 'selected' if c.id == country }}>{{ c.full_name_locale or c.full_name_english }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label x-show="states.includes(country)" x-cloak>{{ t("form.region") }}
+                    <select name="region" autocomplete="off" :required="states.includes(country)" class="field w-full" x-ref="region" x-effect="country, $nextTick(() => { if ($refs.region.selectedOptions[0]?.parentElement.disabled) $refs.region.value = '' })">
+                        <option value=""></option>
+                        {% for c in countries %}{% if c.available_regions %}<optgroup label="{{ c.full_name_english }}" :disabled="country !== '{{ c.id }}'" :hidden="country !== '{{ c.id }}'">
+                            {% for r in c.available_regions %}<option value="{{ r.id }}" {{ 'selected' if form.region == r.id }}>{{ r.name }}</option>{% endfor %}
+                        </optgroup>{% endif %}{% endfor %}
                     </select>
                 </label>
                 <label x-show="country !== 'VN'">{{ t("form.postcode") }}<input name="postcode" value="{{ form.postcode }}" autocomplete="postal-code" :required="!['VN','HK','IE','MO','PA','GB'].includes(country)" class="field w-full"></label>

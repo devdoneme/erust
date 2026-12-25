@@ -200,6 +200,10 @@ The `Content-Currency` header or the `currency` cookie picks a currency.
 - A cart belongs to one website; accounts are shared by all.
 - With OpenSearch, run `cargo run -- indexer:reindex` after this upgrade.
 
+## Taxes
+
+One rate applies to a cart: that of the smallest place its address is in, a state before a postcode. Postcodes are `90210`, `902*` or `90001-90099`. States are known for the US, Canada, Australia, Brazil, India and Mexico (`config/regions.json`); elsewhere use postcodes. Once a country has a rate for a state, addresses there have to name one (`region` or `region_code`). A till is taxed where it stands: set its state and postcode under `/pos/manage`.
+
 ## Content, links and feeds
 
 - `{{customVar code=...}}` in pages and blocks is replaced by the variable.
@@ -342,7 +346,7 @@ Each account chooses its own theme, colour and menu layout under *Tài khoản c
 
 Under `/admin/system`, with `/api/v1/admin/system` behind it:
 
-- Import and export of products, customers, stock and tax rates as CSV, with a check that saves nothing. All rows of a file or none. Tax files have Magento's columns, but only rates for whole countries.
+- Import and export of products, customers, stock and tax rates as CSV, with a check that saves nothing. All rows of a file or none. Tax files have Magento's columns.
 - Import and export at set times, in `storage/exchange`. A file that was read is renamed. Needs `schedule:work`, which has to see the same folder as the server.
 - Caches, indexes, and work in the background (`operations`). A server that stops in the middle leaves a failed entry, and nothing of an import.
 - The action log: every change, sign-in and export through the admin's side of the API, also refused ones, with who, where and the address it came from. Behind a proxy that is the proxy's. What was sent is not kept. `schedule:work` moves entries older than 60 days into a CSV for each month.
@@ -398,7 +402,7 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | Bundle products | partial: dynamic price, fixed components |
 | EAV writes | partial: four product attributes, opt-in (above) |
 | SalesRule | partial: four actions, coupons, usage limits (seeded `H20`) |
-| Tax | partial: one rate per country |
+| Tax | partial: rates by country, state and postcode (one applies, the most exact); no tax classes or prices with tax |
 | CatalogRule | partial: four actions, SKU and category conditions |
 | Invoice, Shipment | partial: per item, tracking numbers, email; no PDF |
 | Creditmemo | partial: per item, offline, adjustments, email |

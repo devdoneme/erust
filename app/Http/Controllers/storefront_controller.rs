@@ -449,6 +449,7 @@ pub struct CheckoutForm {
     #[serde(default)]
     postcode: String,
     country_id: String,
+    region: Option<String>,
     telephone: String,
 }
 
@@ -469,7 +470,7 @@ pub async fn checkout(session: Session, Form(f): Form<CheckoutForm>) -> ApiResul
         "shipping_address": {
             "email": f.email.as_str(), "firstname": f.firstname, "lastname": f.lastname,
             "street": [f.street], "city": f.city, "postcode": f.postcode,
-            "country_id": f.country_id, "telephone": f.telephone,
+            "country_id": f.country_id, "region": f.region, "telephone": f.telephone,
         },
         "shipping_carrier_code": carrier, "shipping_method_code": method,
     }}))

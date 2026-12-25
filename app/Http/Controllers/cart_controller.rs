@@ -8,7 +8,7 @@ use crate::controllers::content_controller::check_agreements;
 use crate::models::product::money;
 use crate::services::checkout::{self, Line};
 use crate::services::store::{self, Store};
-use crate::services::{methods, price_rules, ApiError, ApiResult};
+use crate::services::{methods, price_rules, tax, ApiError, ApiResult};
 
 /// The cart must be active and belong to the current website. Its store view
 /// follows the shopper, as the cart's names and rules depend on it.
@@ -396,13 +396,16 @@ struct Address {
     postcode: String,
     country_id: String,
     telephone: String,
+    /// Either names the state; both are filled in where it is known.
+    region_code: Option<String>,
+    region: Option<String>,
 }
 
 pub async fn shipping_information(
     Path(cart_id): Path<String>,
     Json(body): Json<ShippingInformation>,
 ) -> ApiResult<Json<Value>> {
-    let info = body.address_information;
+    let mut info = body.address_information;
     let method = format!("{}_{}", info.shipping_carrier_code, info.shipping_method_code);
     let a = &info.shipping_address;
     // Magento's `general/country/optional_zip_countries`, and Vietnam, where
@@ -417,6 +420,10 @@ pub async fn shipping_information(
         return Err(ApiError::bad_request("The shipping address is incomplete."));
     }
 
+    let (code, region) = tax::address_region(&a.country_id, a.region_code.as_deref(), a.region.as_deref()).await?;
+    info.shipping_address.region_code = (!code.is_empty()).then_some(code);
+    info.shipping_address.region = (!region.is_empty()).then_some(region);
+    let a = &info.shipping_address;
     let address = serde_json::to_string(a)
         .map_err(|_| ApiError::bad_request("The shipping address is invalid."))?;
     let to = (a.country_id.clone(), a.postcode.clone());

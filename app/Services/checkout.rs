@@ -3,7 +3,7 @@
 use larust_support::orm::{pool, sqlx};
 
 use super::emails::{self, OrderConfirmation};
-use super::stock;
+use super::{stock, tax};
 use super::store::{self, Store};
 use crate::models::product;
 use super::{currency, methods, price_rules, ApiError, ApiResult};
@@ -40,10 +40,6 @@ const LINES: &str = "SELECT w.item_id, w.product_id, w.sku, w.name, w.type_id, w
         LEFT JOIN customers u ON u.id = q.customer_id WHERE i.quote_id = $1) w \
     JOIN product_prices f ON f.product_id = w.product_id AND f.group_id = w.group_id AND f.website_id = w.website_id \
     ORDER BY w.item_id";
-
-/// Tax rate for the cart's shipping country, 0 when unknown.
-const TAX_RATE: &str = "SELECT COALESCE((SELECT t.rate_bp FROM quotes q JOIN tax_rates t \
-    ON t.country_id = q.shipping_address::JSONB ->> 'country_id' WHERE q.id = $1), 0)";
 
 #[derive(Clone)]
 pub struct Totals {
@@ -154,11 +150,14 @@ async fn price(
     let left = lines.iter().map(|l| l.price_cents * l.qty).sum::<i64>() - discount.cents;
     let manual = manual_discount(tx, store, quote_id, left).await?;
     discount.cents += manual;
-    let (tax_rate,): (i64,) = sqlx::query_as(TAX_RATE).bind(quote_id).fetch_one(&mut **tx).await?;
-    let (method,): (String,) = sqlx::query_as("SELECT shipping_method FROM quotes WHERE id = $1")
-        .bind(quote_id)
-        .fetch_one(&mut **tx)
-        .await?;
+    let (method, country, region, postcode): (String, String, String, String) = sqlx::query_as(
+        "SELECT shipping_method, COALESCE(a ->> 'country_id', ''), COALESCE(a ->> 'region_code', ''), COALESCE(a ->> 'postcode', '') \
+         FROM (SELECT shipping_method, shipping_address::JSONB AS a FROM quotes WHERE id = $1) q",
+    )
+    .bind(quote_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let tax_rate = tax::rate(tx, &country, &region, &postcode).await?;
     let rate = shipping_rates(tx, store, quote_id, lines, discount.cents, None)
         .await?
         .into_iter()
@@ -168,7 +167,7 @@ async fn price(
     let shipping = rate.as_ref().map_or(0, |r| r.cents);
     // Magento's default: tax the discounted goods, not the shipping.
     let goods = lines.iter().map(|l| l.price_cents * l.qty).sum::<i64>() - discount.cents;
-    let tax = currency::ratio(goods, tax_rate, 10_000, store.base_unit());
+    let tax = currency::ratio(goods, tax_rate, tax::ONE, store.base_unit());
     let mut totals = totals(lines, discount.cents, tax, shipping);
     totals.manual = manual;
     let shown = converted(lines, &totals, store);

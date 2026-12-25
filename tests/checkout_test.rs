@@ -171,7 +171,7 @@ async fn guest_checkout_flow() {
     assert_eq!(bag["extension_attributes"]["stock_item"]["qty"], 99);
 
     // Tax applies to goods for the shipping country.
-    sqlx::query("INSERT INTO tax_rates (country_id, rate_bp) VALUES ('VN', 1000)")
+    sqlx::query("INSERT INTO tax_rates (country_id, rate_ppm) VALUES ('VN', 100000)")
         .execute(larust_support::orm::pool().unwrap())
         .await
         .unwrap();

@@ -76,6 +76,8 @@
                     <label><span data-t>Name</span> <input id="r-name" required></label>
                     <label><span data-t>Store view code</span> <input id="r-store" value="default" required></label>
                     <label><span data-t>Country code</span> <input id="r-country" value="VN" maxlength="2" required></label>
+                    <label><span data-t>State code (for taxes)</span> <input id="r-region" maxlength="50"></label>
+                    <label><span data-t>Postcode (for taxes)</span> <input id="r-postcode" maxlength="20"></label>
                     <label><span data-t>Goods come from</span> <select id="r-place"></select></label>
                     <label><span data-t>Minutes ahead of UTC</span> <input id="r-offset" type="number" required></label>
                 </div>

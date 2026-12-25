@@ -79,7 +79,7 @@ onSubmit('count', async () => {
 });
 
 // --- registers ---
-const REGISTER = { code: 'r-code', name: 'r-name', store_code: 'r-store', country_id: 'r-country', stock_location: 'r-place',
+const REGISTER = { code: 'r-code', name: 'r-name', store_code: 'r-store', country_id: 'r-country', region: 'r-region', postcode: 'r-postcode', stock_location: 'r-place',
     utc_offset_minutes: 'r-offset', address: 'r-address', telephone: 'r-phone', receipt_footer: 'r-footer' };
 async function registers() {
     places = await api('locations');

@@ -8,6 +8,12 @@ import { Shell } from './App';
 import { LayoutProvider } from './layout';
 
 dayjs.locale('vi');
+// After an upgrade a page that is still open asks for files that are gone.
+window.addEventListener('vite:preloadError', () => {
+    if (Date.now() - Number(sessionStorage.getItem('reloaded')) < 10_000) return;
+    sessionStorage.setItem('reloaded', String(Date.now()));
+    window.location.reload();
+});
 const root = createRoot(document.getElementById('root')!);
 
 start().then(

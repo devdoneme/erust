@@ -2,7 +2,7 @@
 //! notices, events and synonyms.
 mod support;
 
-use erust::services::{admin, audit, cron, exchange, operations, search};
+use erust::services::{admin, audit, cron, exchange, operations, search, tax};
 use larust_support::axum::body::{to_bytes, Body};
 use larust_support::axum::http::{Request, StatusCode};
 use larust_support::axum::Router;
@@ -126,19 +126,59 @@ async fn system() {
     let rates = "Code,Country,State,Zip/Post Code,Rate,Zip/Post is Range,Range From,Range To\r\nVN,vn,*,*,8,,,\r\n";
     let done = api.import(&boss, "tax_rates", "", rates).await;
     assert_eq!(done["status"], "done", "{done}");
-    assert_eq!(number("SELECT rate_bp FROM tax_rates WHERE country_id = 'VN'").await, 800);
-    assert_eq!(api.import(&boss, "tax_rates", "", "Country,State,Rate\nUS,CA,8.25\n").await["status"], "failed", "no rates for states");
+    assert_eq!(number("SELECT rate_ppm FROM tax_rates WHERE country_id = 'VN'").await, 80000);
+    let us = "Country,State,Zip/Post Code,Rate,Zip/Post is Range,Range From,Range To\nUS,*,*,1,,,\nUS,CA,*,8.25,,,\nUS,CA,902*,9.5,,,\nUS,ca,90210,9.75,,,\nUS,CA,90001-90099,9,1,90001,90099\nUS,*,90210,2,,,\nUS,NY,*,8.875,,,\n";
+    assert_eq!(api.import(&boss, "tax_rates", "", us).await["created"], 7);
+    let mut tx = pool().unwrap().begin().await.unwrap();
+    for (region, postcode, ppm) in [
+        ("", "", 10_000), ("TX", "73301", 10_000), ("CA", "94016", 82_500), ("CA", "90299", 95_000), ("CA", "90210", 97_500),
+        ("CA", "90210-1234", 97_500), ("CA", "90050", 90_000), ("TX", "90210", 20_000), ("NY", "10001", 88_750),
+    ] {
+        assert_eq!(tax::rate(&mut tx, "US", region, postcode).await.unwrap(), ppm, "{region} {postcode}");
+    }
+    drop(tx);
+    for (wrong, why) in [
+        ("US,XX,*,1", "unknown state"), ("VN,HN,*,1", "the states of this country are not known, use postcodes"),
+        ("US,*,9%,1", "the postcode must be like 90210, 902* or 90001-90099"), ("US,*,*,x", "the rate must be a number from 0 to 100"),
+    ] {
+        let found = api.import(&boss, "tax_rates", "", &format!("Country,State,Zip/Post Code,Rate\n{wrong}\n")).await;
+        assert_eq!(found["errors"], json!([format!("Line 2: {why}")]));
+    }
+    assert!(tax::address_region("US", None, None).await.is_err(), "the tax depends on it");
+    assert_eq!(tax::address_region("US", None, Some("california")).await.unwrap(), ("CA".into(), "California".into()));
+    assert!(tax::address_region("US", Some("XX"), None).await.is_err());
+    // The same in a cart: one for $100, and tax by where it goes.
+    let (_, cart) = api.text("POST", "/rest/V1/guest-carts", "", String::new()).await;
+    let cart = format!("/rest/V1/guest-carts/{}", cart.trim_matches('"'));
+    sql("INSERT INTO products (sku, name, price_cents) VALUES ('SYS-TAX', 'Tax', 10000)").await;
+    let done = api.import(&boss, "products", "", "sku,qty\nSYS-TAX,5\n").await;
+    assert_eq!(done["status"], "done", "{done}");
+    let (status, text) = api.text("POST", &format!("{cart}/items"), "", json!({ "cartItem": { "sku": "SYS-TAX", "qty": 1 } }).to_string()).await;
+    assert_eq!(status, OK, "{text}");
+    let ship = |region: Value| json!({ "addressInformation": { "shipping_address": {
+        "email": "a@example.com", "firstname": "A", "lastname": "B", "street": ["1"], "city": "New York", "postcode": "10001",
+        "country_id": "US", "region": region, "telephone": "1" }, "shipping_carrier_code": "flatrate", "shipping_method_code": "flatrate" } }).to_string();
+    let (status, text) = api.text("POST", &format!("{cart}/shipping-information"), "", ship(Value::Null)).await;
+    assert!(status == BAD && text.contains("Choose a state"), "{status} {text}");
+    let (status, text) = api.text("POST", &format!("{cart}/shipping-information"), "", ship(json!("New York"))).await;
+    assert_eq!(status, OK, "{text}");
+    let shown: Value = larust_support::serde_json::from_str(&text).unwrap();
+    assert_eq!(shown["totals"]["tax_amount"], 8.88, "{text}");
+    assert_eq!(tax::address_region("VN", None, None).await.unwrap(), Default::default());
     for entity in exchange::ENTITIES {
         let (status, text) = api.text("GET", &format!("/api/v1/admin/system/export/{entity}"), &boss, String::new()).await;
         assert_eq!(status, OK, "{entity}");
         let again = api.import(&boss, entity, "", &text).await;
         assert_eq!((&again["status"], &again["created"]), (&json!("done"), &json!(0)), "{entity}: {again}");
     }
-    assert_eq!(api.call("PUT", "tax-rates", &boss, json!({ "country": "VN", "rate": 10.5 })).await.0, OK);
+    let id = number("SELECT id FROM tax_rates WHERE country_id = 'VN'").await;
+    assert_eq!(api.call("PUT", "tax-rates", &boss, json!({ "country": "VN", "rate": 10.5 })).await.0, BAD, "there is one already");
+    assert_eq!(api.call("PUT", "tax-rates", &boss, json!({ "id": id, "country": "VN", "postcode": "70*", "rate": 10.5 })).await.0, OK);
     assert_eq!(api.call("PUT", "tax-rates", &boss, json!({ "country": "VN", "rate": 101 })).await.0, BAD);
     let (_, all) = api.call("GET", "tax-rates", &boss, Value::Null).await;
-    assert!(all.as_array().unwrap().contains(&json!({ "country": "VN", "rate": 10.5 })), "{all}");
-    assert_eq!(api.call("DELETE", "tax-rates/VN", &boss, Value::Null).await.0, OK);
+    let vn = all.as_array().unwrap().iter().find(|r| r["country"] == "VN").unwrap();
+    assert_eq!((&vn["postcode"], &vn["rate"]), (&json!("70*"), &json!(10.5)), "{all}");
+    assert_eq!(api.call("DELETE", &format!("tax-rates/{}", vn["id"]), &boss, Value::Null).await.0, OK);
 
     let (_, history) = api.call("GET", "operations?kind=import", &boss, Value::Null).await;
     assert!(history["items"].as_array().unwrap().iter().all(|o| o["kind"] == "import" && o["check_only"] == false), "{history}");

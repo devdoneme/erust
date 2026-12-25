@@ -63,7 +63,7 @@ async fn registers_sales_returns_and_the_drawer() {
     let app = erust::application().unwrap();
     let api = Api(erust::http(&app).await.unwrap());
     let none = || json!({});
-    sqlx::query("INSERT INTO tax_rates VALUES ('VN', 1000)").execute(pool().unwrap()).await.unwrap();
+    sqlx::query("INSERT INTO tax_rates (country_id, rate_ppm) VALUES ('VN', 100000)").execute(pool().unwrap()).await.unwrap();
     api.ok("POST", "products", json!({ "product": { "sku": "CUP", "name": "Cup", "price": 10,
         "extension_attributes": { "stock_item": { "qty": 5 } },
         "custom_attributes": [{ "attribute_code": "barcode", "value": "8930001" }] } })).await;

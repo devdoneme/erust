@@ -70,6 +70,7 @@ const MENU: (Group | Screen)[] = [
     ] },
     { path: '/stores', name: 'Cửa hàng', icon: <ShopOutlined />, routes: [
         { path: '/stores/settings', name: 'Cấu hình', needs: [ACL.config], page: <Settings /> },
+        { path: '/stores/tax-rates', name: 'Thuế suất', needs: [ACL.tax], page: <TaxRates /> },
     ] },
     { path: '/system', name: 'Hệ thống', icon: <ToolOutlined />, routes: [
         { path: '/system/data', name: 'Truyền dữ liệu', routes: [

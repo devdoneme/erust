@@ -54,7 +54,7 @@ const VI = {
     'SKU': 'Mã SKU', 'Quantity': 'Số lượng', 'Supplier (goods received)': 'Nhà cung cấp (nhập hàng)', 'Written off': 'Xuất hủy', 'held': 'giữ',
     'Stock count': 'Kiểm kho', 'Place': 'Kho', 'Counted quantity': 'Số lượng đếm được', 'Latest movements': 'Lịch sử nhập / xuất',
     'Stock places': 'Các kho', 'Code': 'Mã', 'Add or rename a place': 'Thêm hoặc đổi tên kho', 'Add or change a register': 'Thêm hoặc sửa quầy',
-    'Store view code': 'Mã store view', 'Country code': 'Mã quốc gia', 'Goods come from': 'Lấy hàng từ kho', 'Address': 'Địa chỉ',
+    'Store view code': 'Mã store view', 'Country code': 'Mã quốc gia', 'State code (for taxes)': 'Mã bang (để tính thuế)', 'Postcode (for taxes)': 'Mã bưu chính (để tính thuế)', 'Goods come from': 'Lấy hàng từ kho', 'Address': 'Địa chỉ',
     'Text at the end of the receipt': 'Dòng cuối hóa đơn', 'Active': 'Đang dùng', 'Edit': 'Sửa', 'Saved.': 'Đã lưu.',
     'Minutes ahead of UTC': 'Lệch múi giờ so với UTC (phút)', 'User': 'Người làm', 'You may not use this page.': 'Bạn không có quyền dùng trang này.',
     'Clear sale': 'Hủy đơn đang bán', 'Clear this sale and start again?': 'Hủy đơn đang bán và làm lại từ đầu?', 'The sale is cleared.': 'Đã hủy đơn đang bán.',

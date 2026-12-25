@@ -196,7 +196,7 @@ async fn price_rules_and_partial_fulfilment() {
     api.ok("DELETE", &once, json!({})).await;
 
     // --- partial fulfilment: 3 x 33.33 + a kit pair, 10% off, 7% tax ---
-    run("INSERT INTO tax_rates (country_id, rate_bp) VALUES ('VN', 700)").await;
+    run("INSERT INTO tax_rates (country_id, rate_ppm) VALUES ('VN', 70000)").await;
     api.ok("POST", "/V1/salesRules", rule(json!({ "coupon_code": "TEN" }))).await;
     api.product("P-3", 33.33, 10, json!([])).await;
     // Counted first: choosing how to ship already sets the goods aside.

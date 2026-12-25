@@ -529,6 +529,8 @@ struct AddressInput {
     city: String,
     postcode: String,
     country_code: String,
+    /// The code of the state, where a country has them.
+    region: Option<String>,
     telephone: String,
 }
 
@@ -680,7 +682,7 @@ impl Mutation {
         let info = body(json!({ "addressInformation": {
             "shipping_address": {
                 "email": input.email, "firstname": a.firstname, "lastname": a.lastname, "street": a.street,
-                "city": a.city, "postcode": a.postcode, "country_id": a.country_code, "telephone": a.telephone,
+                "city": a.city, "postcode": a.postcode, "country_id": a.country_code, "region": a.region, "telephone": a.telephone,
             },
             "shipping_carrier_code": input.carrier_code, "shipping_method_code": input.method_code,
         }}))?;

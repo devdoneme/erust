@@ -9,7 +9,7 @@ use larust_support::serde_json::{json, Value};
 
 use crate::middleware::admin::{authorize, username};
 use crate::services::emails::escape;
-use crate::services::{exchange, store, ApiError, ApiResult};
+use crate::services::{exchange, store, tax, ApiError, ApiResult};
 
 fn typed(kind: &'static str, body: String) -> Response {
     ([(header::CONTENT_TYPE, kind)], body).into_response()
@@ -100,7 +100,9 @@ pub(crate) const COUNTRIES: [(&str, &str, &str); 40] = [
 ];
 
 fn country_json(c: &(&str, &str, &str)) -> Value {
-    json!({ "id": c.0, "two_letter_abbreviation": c.0, "three_letter_abbreviation": c.1, "full_name_english": c.2 })
+    json!({ "id": c.0, "two_letter_abbreviation": c.0, "three_letter_abbreviation": c.1, "full_name_english": c.2,
+        "available_regions": tax::regions(c.0).map(|all| all.iter().map(|(code, name)| json!({ "id": format!("{}-{code}", c.0), "code": code, "name": name })).collect::<Vec<_>>()),
+    })
 }
 
 pub async fn countries() -> Json<Value> {

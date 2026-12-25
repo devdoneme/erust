@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use larust_support::orm::{pool, sqlx};
 
 use super::operations::{self, Outcome, Task};
-use super::{csv, stock, ApiError, ApiResult};
+use super::{csv, stock, tax, ApiError, ApiResult};
 use crate::controllers::feed_controller::COUNTRIES;
 
 type Tx = sqlx::Transaction<'static, sqlx::Any>;
@@ -81,11 +81,11 @@ pub async fn export(entity: &str) -> ApiResult<(String, i64)> {
         }
         _ => {
             add(&TAX_RATES.map_strings());
-            let rows: Vec<(String, i64)> =
-                sqlx::query_as("SELECT country_id::TEXT, rate_bp FROM tax_rates ORDER BY country_id").fetch_all(pool()?).await?;
-            for (country, bp) in rows {
-                let rate = percent(bp);
-                add(&[format!("{country}-*-*-Rate 1"), country, "*".into(), "*".into(), rate, "".into(), "".into(), "".into()]);
+            for (_, country, region, postcode, from, to, ppm) in tax::all().await? {
+                let end = |v: Option<i64>| v.map(|v| v.to_string()).unwrap_or_default();
+                let range = if from.is_some() { "1" } else { "" };
+                let code = format!("{country}-{region}-{postcode}-Rate 1");
+                add(&[code, country, region, postcode, tax::percent(ppm).to_string(), range.into(), end(from), end(to)]);
             }
         }
     }
@@ -145,10 +145,14 @@ fn read(text: &str, known: &[&str], key: &[&str], errors: &mut Vec<String>) -> R
             continue;
         }
         let record = Record { line, values: header.iter().cloned().zip(values).collect() };
+        // Rates may share a country; they differ by the rest of the place.
+        let place: &[&str] = if known == TAX_RATES { &["Country", "State", "Zip/Post Code", "Range From", "Range To"] } else { key };
+        let whole: Vec<&str> = place.iter().map(|k| record.get(k).unwrap_or("*")).collect();
+        let whole = whole.join("\0");
         let name: Vec<String> = key.iter().map(|k| record.get(k).unwrap_or_default().to_string()).collect();
         if let Some(n) = name.iter().position(String::is_empty) {
             errors.push(format!("Line {line}: {} is missing", key[n]));
-        } else if !seen.insert(if known == PRODUCTS { name.join("\0") } else { name.join("\0").to_lowercase() }) {
+        } else if !seen.insert(if known == PRODUCTS { whole } else { whole.to_lowercase() }) {
             // SKUs tell upper from lower case; the others do not.
             errors.push(format!("Line {line}: {} {} is repeated", key[0].to_uppercase(), name[0]));
         } else {
@@ -410,37 +414,31 @@ pub fn country(code: &str) -> Option<&'static str> {
     COUNTRIES.iter().map(|c| c.0).find(|c| c.eq_ignore_ascii_case(code))
 }
 
-/// A percentage as hundredths of one percent.
-pub fn rate(text: &str) -> Option<i64> {
-    let value = text.trim().parse::<f64>().ok().filter(|v| (0.0..=100.0).contains(v))?;
-    Some((value * 100.0).round() as i64)
-}
-
-/// The file Magento writes. Rates here are for whole countries.
+/// The file Magento writes. `Code` is only a name; the place counts.
 async fn tax_rates(tx: &mut Tx, records: &[Record], done: &mut Outcome) -> ApiResult<()> {
     for r in records {
         let mut wrong = |what: &str| done.errors.push(format!("Line {}: {what}", r.line));
-        let Some(country) = r.get("Country").and_then(country) else {
-            wrong("unknown country");
-            continue;
+        let text = |name: &str| r.get(name).unwrap_or_default();
+        let postcode = match text("Zip/Post is Range") {
+            "" | "0" => text("Zip/Post Code").to_string(),
+            _ => format!("{}-{}", text("Range From"), text("Range To")),
         };
-        if ["State", "Zip/Post Code"].iter().any(|c| r.get(c).is_some_and(|v| v != "*")) || r.get("Zip/Post is Range").is_some_and(|v| v != "0") {
-            wrong("rates for a state or postcode are not supported, only for a whole country");
+        let place = match tax::Place::read(text("Country"), text("State"), &postcode) {
+            Ok(place) => place,
+            Err(error) => {
+                wrong(error);
+                continue;
+            }
+        };
+        if !matches!(text("Zip/Post is Range"), "" | "0") && place.range.is_none() {
+            wrong("Range From and Range To must be numbers, the smaller one first");
             continue;
         }
-        let Some(bp) = r.get("Rate").and_then(rate) else {
+        let Some(ppm) = r.get("Rate").and_then(tax::parse) else {
             wrong("the rate must be a number from 0 to 100");
             continue;
         };
-        let (new,): (i64,) = sqlx::query_as(
-            "INSERT INTO tax_rates (country_id, rate_bp) VALUES ($1, $2) ON CONFLICT (country_id) DO UPDATE SET rate_bp = excluded.rate_bp \
-             RETURNING (xmax = 0)::INT::BIGINT",
-        )
-        .bind(country)
-        .bind(bp)
-        .fetch_one(&mut **tx)
-        .await?;
-        if new == 1 { done.created += 1 } else { done.updated += 1 }
+        if tax::save(tx, &place, ppm).await? { done.created += 1 } else { done.updated += 1 }
     }
     Ok(())
 }

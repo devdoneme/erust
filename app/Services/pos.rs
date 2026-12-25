@@ -41,7 +41,8 @@ struct Session {
     id: i64,
     location: i64,
     currency: String,
-    country: String,
+    /// Of the till, which is where the goods change hands.
+    address: Value,
     store: Store,
 }
 
@@ -49,8 +50,8 @@ struct Session {
 /// transaction, as that needs a connection of its own.
 async fn lock(id: i64) -> ApiResult<(Tx, Session)> {
     let closed = || ApiError::bad_request("The session is closed or doesn't exist.");
-    let (code, country, currency, location): (String, String, String, i64) = sqlx::query_as(
-        "SELECT s.code, r.country_id, x.currency_code, r.stock_location_id FROM pos_sessions x \
+    let (code, country, region, postcode, currency, location): (String, String, String, String, String, i64) = sqlx::query_as(
+        "SELECT s.code, r.country_id, r.region, r.postcode, x.currency_code, r.stock_location_id FROM pos_sessions x \
          JOIN pos_registers r ON r.id = x.register_id JOIN stores s ON s.id = r.store_id WHERE x.id = $1",
     )
     .bind(id)
@@ -66,7 +67,7 @@ async fn lock(id: i64) -> ApiResult<(Tx, Session)> {
     if open.rows_affected() == 0 {
         return Err(closed());
     }
-    Ok((tx, Session { id, location, currency, country, store }))
+    Ok((tx, Session { id, location, currency, address: json!({ "country_id": country, "region_code": region, "postcode": postcode }), store }))
 }
 
 /// Opens the register's drawer with `opening` in it. Returns the session id.
@@ -310,7 +311,7 @@ async fn place(tx: &mut Tx, session: &Session, sale: &Sale) -> ApiResult<Placed>
     .bind(&email)
     .bind(customer.map(|(id, _)| id))
     .bind(coupon)
-    .bind(json!({ "country_id": session.country }).to_string())
+    .bind(session.address.to_string())
     .bind(checkout::IN_STORE)
     .bind(session.location)
     .bind(manual.map(|m| m.0))

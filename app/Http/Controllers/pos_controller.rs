@@ -16,7 +16,7 @@ use crate::controllers::backend_controller::{forward, signed_in, to_login};
 use crate::middleware::admin::{authorize, username};
 use crate::models::product::money;
 use crate::controllers::catalog_controller::check_date;
-use crate::services::{currency, pos, pos_desk, stock, store, ApiError, ApiResult};
+use crate::services::{currency, pos, pos_desk, stock, store, tax, ApiError, ApiResult};
 
 /// Selling, returning and the drawer; `MANAGE` sets up
 /// registers and reads reports, `STOCK` moves goods and `DISCOUNT` gives discounts.
@@ -34,20 +34,20 @@ async fn cashier(headers: &HeaderMap) -> ApiResult<String> {
 /// GET /V1/pos/registers - with each one's open session.
 pub async fn registers(headers: HeaderMap) -> ApiResult<Json<Value>> {
     authorize(&headers, SELL).await?;
-    type Row = (i64, String, String, String, String, i64, Option<i64>, String, i64, String, String, String);
+    type Row = (i64, String, String, String, String, i64, Option<i64>, String, i64, String, String, String, String, String);
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT r.id, r.code, r.name, s.code, r.country_id, r.is_active, \
          (SELECT x.id FROM pos_sessions x WHERE x.register_id = r.id AND x.closed_at IS NULL), \
-         l.code, r.utc_offset_minutes, r.address, r.telephone, r.receipt_footer \
+         l.code, r.utc_offset_minutes, r.address, r.telephone, r.receipt_footer, r.region, r.postcode \
          FROM pos_registers r JOIN stores s ON s.id = r.store_id \
          JOIN locations l ON l.id = r.stock_location_id ORDER BY r.id",
     )
     .fetch_all(pool()?)
     .await?;
-    Ok(Json(rows.into_iter().map(|(id, code, name, store, country, active, session, location, offset, address, phone, footer)| json!({
+    Ok(Json(rows.into_iter().map(|(id, code, name, store, country, active, session, location, offset, address, phone, footer, region, postcode)| json!({
         "id": id, "code": code, "name": name, "store_code": store, "country_id": country,
         "is_active": active == 1, "open_session_id": session, "stock_location": location, "utc_offset_minutes": offset,
-        "address": address, "telephone": phone, "receipt_footer": footer,
+        "address": address, "telephone": phone, "receipt_footer": footer, "region": region, "postcode": postcode,
     })).collect()))
 }
 
@@ -62,6 +62,9 @@ struct Register {
     name: String,
     store_code: String,
     country_id: String,
+    /// For taxes, in countries where these depend on them.
+    region: Option<String>,
+    postcode: Option<String>,
     is_active: Option<bool>,
     // Left out, these keep what the register has.
     /// The code of the location its goods come from; `web` is the web shop's stock.
@@ -81,6 +84,12 @@ pub async fn save_register(headers: HeaderMap, Json(body): Json<SaveRegister>) -
     if !plain(&r.code) || r.name.trim().is_empty() || country.len() != 2 || !country.bytes().all(|b| b.is_ascii_uppercase()) {
         return Err(ApiError::bad_request("A code, a name and a two-letter country_id are required."));
     }
+    let region = match r.region.as_deref().map(str::trim) {
+        Some("") => Some(""),
+        Some(text) => Some(tax::region(&country, text).ok_or_else(|| ApiError::bad_request("The state is not valid for this country."))?.0),
+        None => None,
+    };
+    let postcode = r.postcode.as_deref().map(|p| p.trim().to_uppercase());
     let store = store::named(&r.store_code).await?;
     if store.id == 0 {
         return Err(ApiError::bad_request("A register needs a store view."));
@@ -89,21 +98,22 @@ pub async fn save_register(headers: HeaderMap, Json(body): Json<SaveRegister>) -
         Some(code) => Some(stock::location(code).await?),
         None => None,
     };
-    let texts = [&r.address, &r.telephone, &r.receipt_footer];
+    let texts = [&r.address, &r.telephone, &r.receipt_footer, &r.postcode];
     if texts.iter().any(|t| t.as_ref().is_some_and(|t| t.len() > 1000)) || r.utc_offset_minutes.is_some_and(|m| m.abs() > 840) {
         return Err(ApiError::bad_request("The receipt texts or the time offset are not valid."));
     }
     // The prices and currency of an open drawer must not change under it.
     let saved: Option<(i64,)> = sqlx::query_as(
         "INSERT INTO pos_registers (code, name, store_id, country_id, is_active, stock_location_id, \
-         utc_offset_minutes, address, telephone, receipt_footer) VALUES ($1, $2, $3, $4, $5, COALESCE($6, 0), \
-         COALESCE($7, 0), COALESCE($8, ''), COALESCE($9, ''), COALESCE($10, '')) \
+         utc_offset_minutes, address, telephone, receipt_footer, region, postcode) VALUES ($1, $2, $3, $4, $5, COALESCE($6, 0), \
+         COALESCE($7, 0), COALESCE($8, ''), COALESCE($9, ''), COALESCE($10, ''), COALESCE($11, ''), COALESCE($12, '')) \
          ON CONFLICT (code) DO UPDATE SET name = excluded.name, store_id = excluded.store_id, \
          country_id = excluded.country_id, is_active = excluded.is_active, \
          stock_location_id = COALESCE($6, pos_registers.stock_location_id), \
          utc_offset_minutes = COALESCE($7, pos_registers.utc_offset_minutes), \
          address = COALESCE($8, pos_registers.address), telephone = COALESCE($9, pos_registers.telephone), \
-         receipt_footer = COALESCE($10, pos_registers.receipt_footer) \
+         receipt_footer = COALESCE($10, pos_registers.receipt_footer), \
+         region = COALESCE($11, pos_registers.region), postcode = COALESCE($12, pos_registers.postcode) \
          WHERE NOT EXISTS (SELECT 1 FROM pos_sessions x WHERE x.register_id = pos_registers.id AND x.closed_at IS NULL) \
          RETURNING id",
     )
@@ -117,6 +127,8 @@ pub async fn save_register(headers: HeaderMap, Json(body): Json<SaveRegister>) -
     .bind(&r.address)
     .bind(&r.telephone)
     .bind(&r.receipt_footer)
+    .bind(region)
+    .bind(postcode)
     .fetch_optional(pool()?)
     .await?;
     saved.map(|(id,)| Json(id)).ok_or_else(|| ApiError::bad_request("Close the register's session first."))

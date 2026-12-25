@@ -14,7 +14,7 @@ const COLUMNS: Record<string, { all: string; note: string }> = {
     products: { all: 'sku, product_type, name, price, qty, product_online', note: 'Tìm theo sku. Sản phẩm mới cần name và price. product_online: 1 là đang bán, 0 là tắt.' },
     customers: { all: 'email, firstname, lastname, telephone, group', note: 'Tìm theo email. Khách mới chưa có mật khẩu, họ tự đặt bằng “Quên mật khẩu”.' },
     stock: { all: 'sku, location, qty, safety_stock', note: 'Tìm theo sku và mã kho. qty là số thực có trong kho, được ghi lại như một lần kiểm kho.' },
-    tax_rates: { all: 'Code, Country, State, Zip/Post Code, Rate, Zip/Post is Range, Range From, Range To', note: 'Đúng mẫu của Magento, nhưng chỉ nhận thuế suất cho cả nước.' },
+    tax_rates: { all: 'Code, Country, State, Zip/Post Code, Rate, Zip/Post is Range, Range From, Range To', note: 'Đúng mẫu của Magento. State là mã bang (CA), * là mọi nơi. Mã bưu chính có thể là 90210, 902* hoặc một dải số.' },
 };
 
 export function Import() {

@@ -31,6 +31,7 @@ pub mod sales_mail;
 pub mod search;
 pub mod stock;
 pub mod store;
+pub mod tax;
 pub mod theme;
 pub mod token;
 
