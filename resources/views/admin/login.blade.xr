@@ -16,7 +16,8 @@
             @if(captcha)
                 <label>Nhập các chữ trong hình <input name="captcha" required maxlength="10" autocomplete="off" spellcheck="false"></label>
                 <p class="letters"><img id="letters" src="/captcha/backend_login" width="220" height="70" alt="Hình có các chữ cần nhập">
-                <a href="#" onclick="document.getElementById('letters').src='/captcha/backend_login?new='+Date.now();return false">Đổi hình</a></p>
+                <a href="#" data-captcha="/captcha/backend_login">Đổi hình</a></p>
+            <script src="/assets/captcha.js" defer></script>
             @endif
             <button>Đăng nhập</button>
         </form>

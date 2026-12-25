@@ -88,6 +88,44 @@ async fn shops_discounts_customers_and_reports() {
     let at = |action: &str| format!("pos/sessions/{session}/{action}");
     let found = api.get(&format!("pos/products?register_id={hanoi}&q=24-MB01")).await;
     assert_eq!(found["items"][0]["qty"], 10);
+    // Nothing typed: the shop's products are listed, for picking on the till.
+    let browse = api.get(&format!("pos/products?register_id={hanoi}&q=")).await;
+    assert!(browse["items"].as_array().unwrap().len() >= 2, "the till lists products to pick from");
+    assert_eq!(browse["exact"], json!(false));
+    // --- narrowing the products down ---
+    let shirts = api.ok("POST", "categories", json!({ "category": { "name": "Shirts", "parent_id": 2, "is_active": true } })).await["id"].as_i64().unwrap();
+    let thin = api.ok("POST", "categories", json!({ "category": { "name": "Thin", "parent_id": shirts, "is_active": true } })).await["id"].as_i64().unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "UPDATE categories SET attribute_schema = '{{\"properties\":{{\"mau\":{{\"type\":\"string\",\"title\":\"Colour\"}},\"size\":{{\"enum\":[\"M\",\"L\"]}}}}}}' WHERE id = {thin}; \
+         INSERT INTO products (sku, name, price_cents, type_id, specs, variant_options) VALUES \
+         ('SH', 'Shirt', 0, 'configurable', '{{\"cloth\":\"cotton\"}}', '{{}}'), ('SH-R-M', 'Shirt', 1000, 'simple', '{{}}', '{{\"mau\":\"red\",\"size\":\"M\"}}'), \
+         ('SH-R-L', 'Shirt', 2000, 'simple', '{{}}', '{{\"mau\":\"red\",\"size\":\"L\"}}'), ('SH-B-L', 'Shirt', 3000, 'simple', '{{}}', '{{\"mau\":\"blue\",\"size\":\"L\"}}'); \
+         INSERT INTO product_relations SELECT p.id, c.id FROM products p, products c WHERE p.sku = 'SH' AND c.sku LIKE 'SH-%'; \
+         INSERT INTO category_products (category_id, product_id) SELECT {thin}, id FROM products WHERE sku = 'SH'"
+    ))).execute(pool().unwrap()).await.unwrap();
+    api.ok("POST", "pos/stock/moves", moved(json!(null), json!("hanoi"), json!([{ "sku": "SH-R-L", "qty": 1 }]))).await;
+    let skus = |ask: String| {
+        let api = &api;
+        let path = format!("pos/products?register_id={hanoi}&{ask}");
+        async move { api.get(&path).await["items"].as_array().unwrap().iter().map(|p| p["sku"].as_str().unwrap().to_string()).collect::<Vec<_>>() }
+    };
+    let all = ["SH-R-M", "SH-R-L", "SH-B-L"];
+    assert_eq!(skus(format!("category={shirts}&sort=price_asc")).await, all, "variants are where their product is, also from above");
+    assert_eq!(skus(format!("category={thin}&sort=price_desc")).await, ["SH-B-L", "SH-R-L", "SH-R-M"]);
+    assert_eq!(skus(format!("category={thin}&in_stock=1")).await, ["SH-R-L"], "in this shop");
+    assert_eq!(skus("a_mau=red&a_size=L".into()).await, ["SH-R-L"]);
+    assert_eq!(skus("a_mau=red&a_cloth=cotton&sort=price_asc".into()).await, all[..2], "the product's own attributes count too");
+    assert_eq!(skus(format!("category={shirts}&min=15&max=25")).await, ["SH-R-L"]);
+    assert_eq!(skus("q=shirt&max=10".into()).await, ["SH-R-M"]);
+    assert_eq!(skus(format!("q=24-MB01&category={shirts}&in_stock=1")).await, ["24-MB01"], "a scan finds it whatever is chosen");
+    assert_eq!(skus(format!("category={shirts}&page=2")).await, Vec::<String>::new());
+    assert_eq!(api.call("GET", &format!("pos/products?register_id={hanoi}&min=x"), ADMIN, json!({})).await.0, BAD);
+    let filters = api.get(&format!("pos/filters?register_id={hanoi}&category={thin}")).await;
+    let named = filters["categories"].as_array().unwrap().iter().find(|c| c["name"] == "Shirts").unwrap();
+    assert_eq!(named["children"][0]["name"], "Thin");
+    assert_eq!(filters["attributes"][0]["label"], "Colour");
+    assert_eq!(filters["attributes"][1]["values"], json!(["M", "L"]));
+    assert_eq!(api.get(&format!("pos/filters?register_id={hanoi}")).await["attributes"], json!([]));
     api.bad(&at("sales"), json!({ "request_id": "too-many-1", "items": bag(11), "payments": cash(400.0) })).await;
     api.bad(&at("sales"), json!({ "request_id": "none-here", "items": [{ "sku": "24-MB04", "qty": 1 }], "payments": cash(40.0) })).await;
 
@@ -99,6 +137,15 @@ async fn shops_discounts_customers_and_reports() {
     }
     let lan = &api.get("pos/customers?q=345678").await[0];
     assert_eq!((&lan["id"], &lan["email"], &lan["telephone"]), (&customer, &json!(""), &json!("0912345678")));
+
+    // --- a cashier corrects a customer; a phone number another one has is refused ---
+    let other = api.ok("POST", "pos/customers", json!({ "firstname": "Minh", "telephone": "0987000111" })).await;
+    api.ok("POST", &format!("pos/customers/{customer}/update"),
+        json!({ "firstname": "Lan Anh", "telephone": "0912345678", "email": "lan@example.com" })).await;
+    let lan = &api.get("pos/customers?q=345678").await[0];
+    assert_eq!((&lan["name"], &lan["email"], &lan["firstname"]), (&json!("Lan Anh"), &json!("lan@example.com"), &json!("Lan Anh")));
+    api.bad(&format!("pos/customers/{other}/update"), json!({ "firstname": "Minh", "telephone": "0912345678" })).await;
+    api.bad(&format!("pos/customers/{customer}/update"), json!({ "firstname": "", "telephone": "0912345678" })).await;
 
     // --- discounts by hand, and who may give them ---
     let with = |id: &str, qty: i64, discount: Value, paid: f64| json!({ "request_id": id, "items": bag(qty), "customer_id": customer,
@@ -123,8 +170,10 @@ async fn shops_discounts_customers_and_reports() {
     let before = mails().await;
     let first = api.ok("POST", &at("sales"), with("sale-0001", 2, ten.clone(), 61.2)).await;
     assert_eq!((&first["grand_total"], &first["manual_discount_amount"], &first["customer_name"], &first["note"]),
-        (&json!(61.2), &json!(-6.8), &json!("Lan"), &json!("Gift wrap")));
-    assert_eq!((mails().await, api.stock("24-MB01").await), (before, (90, 8, 3)));
+        (&json!(61.2), &json!(-6.8), &json!("Lan Anh"), &json!("Gift wrap")));
+    // Lan now has a real address (set above), so this receipt is mailed.
+    assert!(mails().await > before, "a customer with a real address gets the receipt");
+    assert_eq!(api.stock("24-MB01").await, (90, 8, 3));
     // The same id for another sale is refused, and says which one went through.
     let (status, error) = api.call("POST", &at("sales"), ADMIN, with("sale-0001", 1, ten, 40.0)).await;
     assert_eq!(status, BAD);
@@ -163,6 +212,9 @@ async fn shops_discounts_customers_and_reports() {
     assert!(mails().await > before, "a real address does get mail");
     assert_eq!(api.get("pos/sales?q=0912345678").await.as_array().unwrap().len(), 1);
     assert_eq!(api.get(&format!("pos/sales?register_id={hanoi}&q=")).await[0]["order_id"], second["order_id"]);
+    // The next page starts older than the newest receipt, which is left out.
+    let older = api.get(&format!("pos/sales?register_id={hanoi}&before={}&q=", second["order_id"])).await;
+    assert!(older.as_array().unwrap().iter().all(|s| s["order_id"] != second["order_id"]));
     // 20:00 UTC on the 1st is 03:00 on the 2nd in Vietnam.
     sqlx::query("UPDATE sales_orders SET created_at = unixepoch('2026-03-01') + 20 * 3600 WHERE entity_id = $1")
         .bind(second["order_id"].as_i64()).execute(pool().unwrap()).await.unwrap();

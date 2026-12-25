@@ -96,11 +96,8 @@ pub async fn find(w: &Wanted) -> ApiResult<(Vec<Value>, i64)> {
         for (name, values) in &w.attributes {
             let mut any = Vec::new();
             for value in values {
-                let mut forms = vec![json!(value), json!([value])];
-                let other = larust_support::serde_json::from_str::<Value>(value).ok().filter(|v| v.is_number() || v.is_boolean());
-                forms.extend(other.into_iter().flat_map(|v| [v.clone(), json!([v])]));
-                for form in forms {
-                    let at = next(json!({ name.as_str(): form }).to_string());
+                for form in forms(name, value) {
+                    let at = next(form);
                     any.push(format!("v.specs @> {at}::JSONB OR v.variant_options @> {at}::JSONB"));
                 }
             }
@@ -138,6 +135,15 @@ pub async fn find(w: &Wanted) -> ApiResult<(Vec<Value>, i64)> {
     let mut cards: Vec<Value> = rows.iter().map(|p| card(&store, p, p.qty)).collect();
     media::decorate(&mut cards).await?;
     Ok((cards, total.0))
+}
+
+/// How an attribute with this value can be stored: by itself or in a list, as
+/// text or as the number or yes/no it reads as. For `@>`.
+pub fn forms(name: &str, value: &str) -> Vec<String> {
+    let mut forms = vec![json!(value), json!([value])];
+    let other = larust_support::serde_json::from_str::<Value>(value).ok().filter(|v| v.is_number() || v.is_boolean());
+    forms.extend(other.into_iter().flat_map(|v| [v.clone(), json!([v])]));
+    forms.into_iter().map(|form| json!({ name: form }).to_string()).collect()
 }
 
 /// What a category's products can be filtered by: the attributes of its
@@ -189,7 +195,10 @@ pub fn label(name: &str, about: &Value) -> String {
 
 /// The categories below `parent`, `depth` levels deep, in this store's words.
 pub async fn categories(parent: i64, depth: usize) -> ApiResult<Vec<Value>> {
-    let store = store::current().await?;
+    categories_in(&*store::current().await?, parent, depth).await
+}
+
+pub async fn categories_in(store: &store::Store, parent: i64, depth: usize) -> ApiResult<Vec<Value>> {
     let rows: Vec<(i64, i64, String)> = sqlx::query_as(
         "SELECT c.id, c.parent_id, COALESCE(v.name, c.name) FROM categories c \
          LEFT JOIN category_store_values v ON v.category_id = c.id AND v.store_id = $1 \

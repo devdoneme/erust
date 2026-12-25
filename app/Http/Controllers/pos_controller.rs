@@ -14,9 +14,8 @@ use serde::Deserialize;
 
 use crate::controllers::backend_controller::{forward, signed_in, to_login};
 use crate::middleware::admin::{authorize, username};
-use crate::models::product::money;
 use crate::controllers::catalog_controller::check_date;
-use crate::services::{currency, pos, pos_desk, stock, store, tax, ApiError, ApiResult};
+use crate::services::{currency, pos, pos_desk, pos_find, stock, store, tax, ApiError, ApiResult};
 
 /// Selling, returning and the drawer; `MANAGE` sets up
 /// registers and reads reports, `STOCK` moves goods and `DISCOUNT` gives discounts.
@@ -202,65 +201,27 @@ pub async fn sale(headers: HeaderMap, Path(order): Path<i64>) -> ApiResult<Json<
     Ok(Json(pos::receipt(order).await?))
 }
 
-#[derive(Deserialize)]
-pub struct Find {
-    register_id: i64,
-    q: String,
+fn register_of(pairs: &[(String, String)]) -> ApiResult<i64> {
+    let id = pairs.iter().find(|(key, _)| key == "register_id").and_then(|(_, value)| value.parse().ok());
+    id.ok_or_else(|| ApiError::bad_request("register_id is required."))
 }
 
 /// GET /V1/pos/products?register_id=1&q=... - an exact SKU or `barcode`
-/// attribute, else names and SKUs containing the text.
-pub async fn products(headers: HeaderMap, Query(find): Query<Find>) -> ApiResult<Json<Value>> {
+/// attribute, else names and SKUs containing the text; nothing typed lists all.
+/// Narrowed by `category`, `in_stock=1`, `min`, `max` and `a_{attribute}`, in
+/// the order `sort` (`name`, `price_asc`, `price_desc`, `newest`), by `page`.
+pub async fn products(headers: HeaderMap, Query(pairs): Query<Vec<(String, String)>>) -> ApiResult<Json<Value>> {
     authorize(&headers, SELL).await?;
-    let (code, location): (String, i64) =
-        sqlx::query_as("SELECT s.code, r.stock_location_id FROM pos_registers r JOIN stores s ON s.id = r.store_id WHERE r.id = $1")
-            .bind(find.register_id)
-            .fetch_optional(pool()?)
-            .await?
-            .ok_or_else(|| ApiError::not_found("The register doesn't exist."))?;
-    let store = store::named(&code).await?;
-    let q = find.q.trim();
-    if q.is_empty() {
-        return Ok(Json(json!({ "exact": false, "items": [] })));
-    }
-    const SOLD: &str = "SELECT p.sku, p.name, p.type_id, COALESCE((SELECT l.on_hand - l.committed - l.reserved FROM inventory_levels l \
-        WHERE l.variant_id = p.id AND l.location_id = CASE WHEN $1 = 0 OR p.type_id IN ('virtual', 'downloadable') \
-        THEN 0 ELSE $2 END), 0), p.final_cents FROM store_products p \
-        WHERE p.store_id = $3 AND p.status = 1 AND p.type_id NOT IN ('configurable', 'grouped')";
-    let mut rows: Vec<(String, String, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{SOLD} AND (p.sku = $4 OR p.id = (SELECT b.id FROM products b WHERE b.barcode = $5)) ORDER BY p.id LIMIT 20"
-    )))
-    .bind(location)
-    .bind(location)
-    .bind(store.id)
-    .bind(q)
-    .bind(q)
-    .fetch_all(pool()?)
-    .await?;
-    // Two products with one barcode: the cashier has to choose.
-    let exact = rows.len() == 1;
-    if rows.is_empty() {
-        rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{SOLD} AND (strpos(lower(p.name), lower($4)) > 0 OR strpos(lower(p.sku), lower($5)) > 0) \
-             ORDER BY p.name, p.id LIMIT 20"
-        )))
-        .bind(location)
-        .bind(location)
-        .bind(store.id)
-        .bind(q)
-        .bind(q)
-        .fetch_all(pool()?)
-        .await?;
-    }
-    Ok(Json(json!({
-        "exact": exact,
-        "items": rows.into_iter().map(|(sku, name, kind, qty, cents)| json!({
-            // A bundle has no price or stock of its own; the preview shows both.
-            "sku": sku, "name": name, "type_id": kind,
-            "qty": (kind != "bundle").then_some(qty),
-            "price": (kind != "bundle").then(|| money(store.convert(cents))),
-        })).collect::<Vec<_>>(),
-    })))
+    let (store, location) = pos_find::register(register_of(&pairs)?).await?;
+    Ok(Json(pos_find::products(&store, location, &pos_find::Wanted::read(&pairs)?).await?))
+}
+
+/// GET /V1/pos/filters?register_id=1&category=4 - what products can be narrowed by.
+pub async fn filters(headers: HeaderMap, Query(pairs): Query<Vec<(String, String)>>) -> ApiResult<Json<Value>> {
+    authorize(&headers, SELL).await?;
+    let (store, _) = pos_find::register(register_of(&pairs)?).await?;
+    let category = pos_find::Wanted::read(&pairs)?.category;
+    Ok(Json(pos_find::filters(&store, category).await?))
 }
 
 /// GET /V1/pos/me - which parts of the screen to show.
@@ -280,11 +241,20 @@ pub struct Search {
     register_id: Option<i64>,
     #[serde(default)]
     q: String,
+    /// Sales only: the page older than this receipt number.
+    before: Option<i64>,
 }
 
 pub async fn customers(headers: HeaderMap, Query(s): Query<Search>) -> ApiResult<Json<Vec<Value>>> {
     authorize(&headers, SELL).await?;
     Ok(Json(pos_desk::customers(&s.q).await?))
+}
+
+/// POST /V1/pos/customers/{id}/update - changes a customer the cashier picked.
+pub async fn update_customer(headers: HeaderMap, Path(id): Path<i64>, Json(b): Json<pos_desk::NewCustomer>) -> ApiResult<Json<bool>> {
+    authorize(&headers, SELL).await?;
+    pos_desk::update_customer(id, &b).await?;
+    Ok(Json(true))
 }
 
 /// POST /V1/pos/customers - returns the id.
@@ -318,7 +288,7 @@ pub async fn discard(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<
 
 pub async fn sales(headers: HeaderMap, Query(s): Query<Search>) -> ApiResult<Json<Vec<Value>>> {
     authorize(&headers, SELL).await?;
-    Ok(Json(pos_desk::sales(s.register_id, &s.q).await?))
+    Ok(Json(pos_desk::sales(s.register_id, &s.q, s.before).await?))
 }
 
 pub async fn sessions(headers: HeaderMap, Query(s): Query<Search>) -> ApiResult<Json<Vec<Value>>> {
@@ -413,6 +383,7 @@ pub async fn asset(Path(name): Path<String>) -> ApiResult<Response> {
         "common.js" => (JS, include_str!("../../../resources/js/pos-common.js")),
         "screen.js" => (JS, include_str!("../../../resources/js/pos.js")),
         "manage.js" => (JS, include_str!("../../../resources/js/pos-manage.js")),
+        "receipt.js" => (JS, include_str!("../../../resources/js/pos-receipt.js")),
         "pos.css" => ("text/css", include_str!("../../../resources/css/pos.css")),
         _ => return Err(ApiError::not_found("Page not found.")),
     };

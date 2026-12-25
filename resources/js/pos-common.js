@@ -59,6 +59,12 @@ const VI = {
     'Minutes ahead of UTC': 'Lệch múi giờ so với UTC (phút)', 'User': 'Người làm', 'You may not use this page.': 'Bạn không có quyền dùng trang này.',
     'Clear sale': 'Hủy đơn đang bán', 'Clear this sale and start again?': 'Hủy đơn đang bán và làm lại từ đầu?', 'The sale is cleared.': 'Đã hủy đơn đang bán.',
     'Enter a quantity for at least one item to return.': 'Nhập số lượng cho ít nhất một sản phẩm cần trả.',
+    'In stock': 'Còn hàng', 'By name': 'Theo tên', 'Price: low to high': 'Giá thấp đến cao', 'Price: high to low': 'Giá cao đến thấp',
+    'Newest first': 'Mới nhất', 'Clear filters': 'Xóa lọc', 'Filter': 'Lọc', 'Price from': 'Giá từ', 'Price to': 'Giá đến',
+    'All': 'Tất cả', 'All of {0}': 'Tất cả {0}', 'Order of products': 'Thứ tự sản phẩm', 'No product fits these filters.': 'Không có sản phẩm nào hợp với bộ lọc.',
+    'Load more': 'Tải thêm', 'Less {0}': 'Bớt {0}', 'More {0}': 'Thêm {0}', 'Coupon and note': 'Mã giảm giá và ghi chú',
+'Cancel the whole sale': 'Hủy cả đơn',
+    'Cancel the whole sale and give back all of it?': 'Hủy cả đơn và hoàn lại toàn bộ cho khách?',
     'Discard': 'Bỏ','Discard this parked sale?': 'Bỏ đơn tạm giữ này?', 'The parked sale is discarded.': 'Đã bỏ đơn tạm giữ.',
     'Scan a product or pick one from the search results.': 'Quét mã hoặc chọn sản phẩm trong kết quả tìm kiếm.',
 };

@@ -37,7 +37,8 @@ pub async fn customers(q: &str) -> ApiResult<Vec<Value>> {
     Ok(rows
         .into_iter()
         .map(|(id, first, last, email, telephone, group, orders)| json!({
-            "id": id, "name": format!("{first} {last}").trim(), "telephone": telephone, "group": group,
+            "id": id, "name": format!("{first} {last}").trim(), "firstname": first, "lastname": last,
+            "telephone": telephone, "group": group,
             "email": if emails::is_placeholder(&email) { "" } else { email.as_str() }, "orders_count": orders,
         }))
         .collect())
@@ -54,9 +55,8 @@ pub struct NewCustomer {
     email: String,
 }
 
-/// An account without a known password. With an email address its owner can
-/// claim it through the password reset.
-pub async fn add_customer(new: NewCustomer) -> ApiResult<i64> {
+/// Checks what the cashier typed; returns the email to store and the phone number.
+fn contact(new: &NewCustomer) -> ApiResult<(String, Option<String>)> {
     let telephone = match new.telephone.trim() {
         "" => None,
         text => Some(phone(text).ok_or_else(|| ApiError::bad_request("The phone number is not valid."))?),
@@ -73,6 +73,42 @@ pub async fn add_customer(new: NewCustomer) -> ApiResult<i64> {
         ("", Some(number)) => emails::placeholder(number),
         (email, _) => email.to_string(),
     };
+    Ok((email, telephone))
+}
+
+/// Changes a customer's name, phone and email, as the cashier sees them.
+/// Another customer may not take the same phone number or email.
+pub async fn update_customer(id: i64, change: &NewCustomer) -> ApiResult<()> {
+    let (email, telephone) = contact(change)?;
+    let taken: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM customers WHERE id <> $1 AND (email = $2 OR ($3::TEXT IS NOT NULL AND telephone = $3)) LIMIT 1",
+    )
+    .bind(id)
+    .bind(&email)
+    .bind(&telephone)
+    .fetch_optional(pool()?)
+    .await?;
+    if taken.is_some() {
+        return Err(ApiError::bad_request("There already is a customer with this phone number or email."));
+    }
+    let done = sqlx::query("UPDATE customers SET email = $1, firstname = $2, lastname = $3, telephone = $4 WHERE id = $5")
+        .bind(&email)
+        .bind(change.firstname.trim())
+        .bind(change.lastname.trim())
+        .bind(&telephone)
+        .bind(id)
+        .execute(pool()?)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::not_found("The customer doesn't exist."));
+    }
+    Ok(())
+}
+
+/// An account without a known password. With an email address its owner can
+/// claim it through the password reset.
+pub async fn add_customer(new: NewCustomer) -> ApiResult<i64> {
+    let (email, telephone) = contact(&new)?;
     let (random,): (String,) = sqlx::query_as("SELECT random_hex(32)").fetch_one(pool()?).await?;
     let hash = tokio::task::spawn_blocking(move || hash_password(&random))
         .await
@@ -148,8 +184,9 @@ pub async fn discard(id: i64) -> ApiResult<()> {
     Ok(())
 }
 
-/// The latest sales; `q` is a receipt number, or part of a phone number or email.
-pub async fn sales(register: Option<i64>, q: &str) -> ApiResult<Vec<Value>> {
+/// Sales, newest first, 50 at a time. `q` is a receipt number, or part of a
+/// phone number or email; `before` asks for the page older than that receipt.
+pub async fn sales(register: Option<i64>, q: &str, before: Option<i64>) -> ApiResult<Vec<Value>> {
     let q = q.trim();
     let rows: Vec<(i64, i64, String, String, i64, String, String, String, i64)> = sqlx::query_as(
         "SELECT o.entity_id, o.created_at, s.cashier, r.name, o.order_grand_total_cents, o.order_currency_code, o.status, \
@@ -159,6 +196,7 @@ pub async fn sales(register: Option<i64>, q: &str) -> ApiResult<Vec<Value>> {
          JOIN pos_registers r ON r.id = x.register_id LEFT JOIN customers c ON c.id = o.customer_id \
          WHERE ($1 IS NULL OR r.id = $2) AND ($3 = '' OR CAST(o.entity_id AS TEXT) = $4 \
             OR strpos(COALESCE(c.telephone, ''), $5) > 0 OR strpos(lower(o.customer_email), lower($6)) > 0) \
+            AND ($7 IS NULL OR o.entity_id < $8) \
          ORDER BY o.entity_id DESC LIMIT 50",
     )
     .bind(register)
@@ -167,6 +205,8 @@ pub async fn sales(register: Option<i64>, q: &str) -> ApiResult<Vec<Value>> {
     .bind(q)
     .bind(q)
     .bind(q)
+    .bind(before)
+    .bind(before)
     .fetch_all(pool()?)
     .await?;
     Ok(rows

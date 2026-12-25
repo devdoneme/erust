@@ -248,6 +248,13 @@ switches; the browser's language decides at first). Resources, comma-separated:
 and count goods), `::manage` (registers, stock places, reports). `/pos/manage`
 needs `::sell` as well.
 
+Products to sell are found by a scan or by words, and narrowed down by category
+(with those below it), what is in stock in that shop, price and the attributes of
+the chosen category. A scanned barcode or SKU is found whatever is chosen. The
+tab remembers the choice. `GET /V1/pos/products` takes `category`, `in_stock=1`,
+`min`, `max`, `a_{attribute}`, `sort` and `page`; `GET /V1/pos/filters` lists what
+there is to choose.
+
 To set up a shop, open `/pos/manage`: add a stock place, add a register that
 takes its goods from it, then receive or move goods there. A register on the
 place `web` sells the web shop's own stock.

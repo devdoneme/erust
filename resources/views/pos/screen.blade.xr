@@ -26,34 +26,63 @@
         </form>
 
         <section id="sell" hidden>
-            <div>
-                <form id="search"><label><span data-t>Scan a barcode or search (F2)</span> <input id="q" autocomplete="off"></label></form>
+            <div class="browse">
+                <form id="search" class="searchbar">
+                    <label><span class="sr" data-t>Scan a barcode or search (F2)</span>
+                        <input id="q" autocomplete="off"></label>
+                </form>
+                <div id="categories" class="chips picks" role="group" aria-label="Categories"></div>
+                <div id="subcategories" class="chips picks" role="group" aria-label="Subcategories" hidden></div>
+                <form id="filters">
+                    <button type="button" id="in-stock" aria-pressed="false" data-t>In stock</button>
+                    <span id="attributes"></span>
+                    <span class="price-range">
+                        <input id="price-min" type="number" min="0" step="any" inputmode="decimal">
+                        <span aria-hidden="true">–</span>
+                        <input id="price-max" type="number" min="0" step="any" inputmode="decimal">
+                    </span>
+                    <select id="sort">
+                        <option value="" data-t>By name</option><option value="price_asc" data-t>Price: low to high</option>
+                        <option value="price_desc" data-t>Price: high to low</option><option value="newest" data-t>Newest first</option>
+                    </select>
+                    <button type="button" id="filter-clear" data-t hidden>Clear filters</button>
+                    <button class="sr" tabindex="-1" data-t>Filter</button>
+                </form>
                 <div id="results"></div>
-                <h2 data-t>Customer</h2>
-                <p id="customer-chosen" hidden><strong id="customer-name"></strong> <button id="customer-remove" data-t>Remove</button></p>
-                <div id="customer-pick">
-                    <form id="customer-find">
-                        <label><span data-t>Phone, name or email</span> <input id="customer-q" autocomplete="off"></label>
-                        <button data-t>Find</button> <button type="button" id="customer-add" data-t>New customer</button>
-                    </form>
-                    <div id="customer-results"></div>
-                    <form id="customer-new" hidden>
-                        <label><span data-t>Name</span> <input id="new-name" required autocomplete="off"></label>
-                        <label><span data-t>Phone</span> <input id="new-phone" type="tel" autocomplete="off"></label>
-                        <label><span data-t>Email (optional)</span> <input id="new-email" type="email" autocomplete="off"></label>
-                        <button data-t>Save</button>
-                    </form>
-                </div>
-                <div id="parked" hidden>
-                    <h2 data-t>Parked sales</h2>
-                    <div id="parked-list"></div>
+                <p id="results-more" hidden><button type="button" id="more-products" data-t>Load more</button></p>
+
+                <div class="extras">
+                    <div id="customer-box">
+                        <h2 data-t>Customer</h2>
+                        <p id="customer-chosen" hidden><strong id="customer-name"></strong> <button id="customer-remove" data-t>Remove</button></p>
+                        <div id="customer-pick">
+                            <form id="customer-find">
+                                <label><span data-t>Phone, name or email</span> <input id="customer-q" autocomplete="off"></label>
+                                <button data-t>Find</button> <button type="button" id="customer-add" data-t>New customer</button>
+                            </form>
+                            <div id="customer-results"></div>
+                            <form id="customer-new" hidden>
+                                <label><span data-t>Name</span> <input id="new-name" required autocomplete="off"></label>
+                                <label><span data-t>Phone</span> <input id="new-phone" type="tel" autocomplete="off"></label>
+                                <label><span data-t>Email (optional)</span> <input id="new-email" type="email" autocomplete="off"></label>
+                                <button data-t>Save</button>
+                            </form>
+                        </div>
+                    </div>
+                    <div id="parked" hidden>
+                        <h2 data-t>Parked sales</h2>
+                        <div id="parked-list"></div>
+                    </div>
                 </div>
             </div>
-            <div>
-                <table>
-                    <thead><tr><th data-t>Product</th><th data-t>Qty</th><th class="number" data-t>Price</th><th></th></tr></thead>
-                    <tbody id="lines"></tbody>
-                </table>
+
+            <aside class="till">
+                <div class="lines-box">
+                    <table>
+                        <thead><tr><th data-t>Product</th><th class="number" data-t>Qty</th><th class="number" data-t>Price</th><th></th></tr></thead>
+                        <tbody id="lines"></tbody>
+                    </table>
+                </div>
 
                 <form id="pay">
                     <div class="pair" id="discount-row" hidden>
@@ -62,24 +91,29 @@
                             <option value="percent" data-t>Percent</option><option value="fixed" data-t>Amount</option>
                         </select></label>
                     </div>
-                    <div class="pair">
-                        <label><span data-t>Coupon code</span> <input id="coupon" autocomplete="off"></label>
-                        <label><span data-t>Note on the receipt</span> <input id="note" maxlength="150" autocomplete="off"></label>
-                    </div>
+                    <details class="more">
+                        <summary data-t>Coupon and note</summary>
+                        <div class="pair">
+                            <label><span data-t>Coupon code</span> <input id="coupon" autocomplete="off"></label>
+                            <label><span data-t>Note on the receipt</span> <input id="note" maxlength="150" autocomplete="off"></label>
+                        </div>
+                    </details>
                     <table id="totals"></table>
+
+                    <div id="quick-cash" class="chips"></div>
                     <div class="pair">
                         <label><span data-t>Cash received</span> <input id="cash" type="number" min="0" step="any"></label>
-                        <label><button type="button" id="exact" data-t disabled>Exact cash</button></label>
                         <label><span data-t>Card</span> <input id="card" type="number" min="0" step="any"></label>
                         <label><span data-t>Bank transfer</span> <input id="transfer" type="number" min="0" step="any"></label>
                     </div>
-                    <button class="main" id="charge" data-t disabled>Take payment (F9)</button>
+                    <p class="exact-row"><button type="button" id="exact" data-t disabled>Exact cash</button></p>
+                    <button class="main pay-btn" id="charge" data-t disabled>Take payment (F9)</button>
                 </form>
-                <p>
+                <div class="till-actions">
                     <button type="button" id="park" data-t disabled>Park this sale</button>
                     <button type="button" id="clear" data-t disabled>Clear sale</button>
-                </p>
-            </div>
+                </div>
+            </aside>
         </section>
 
         <section id="history" hidden>
@@ -91,6 +125,7 @@
                 <thead><tr><th>#</th><th data-t>Time</th><th data-t>Customer</th><th class="number" data-t>Total</th><th data-t>Status</th><th></th></tr></thead>
                 <tbody id="history-rows"></tbody>
             </table></div>
+            <p><button type="button" id="history-more" data-t hidden>Load more</button></p>
         </section>
 
         <section id="return" hidden>
@@ -107,7 +142,10 @@
                     <option value="cash" data-t>Cash</option><option value="card" data-t>Card</option><option value="transfer" data-t>Bank transfer</option>
                 </select></label>
                 <label><input id="restock" type="checkbox" checked> <span data-t>Put back into stock</span></label>
-                <button class="main" data-t>Return the goods</button>
+                <p>
+                    <button class="main" data-t>Return the goods</button>
+                    <button type="button" id="cancel-sale" data-t>Cancel the whole sale</button>
+                </p>
             </form>
         </section>
 

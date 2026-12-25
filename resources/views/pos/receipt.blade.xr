@@ -61,6 +61,7 @@
     @if(!footer.is_empty())
         <p class="center">{{ footer }}</p>
     @endif
-    <button onclick="print()">{{ words.print }}</button>
+    <button id="print">{{ words.print }}</button>
+    <script src="/pos/assets/receipt.js"></script>
 </body>
 </html>

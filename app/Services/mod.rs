@@ -27,6 +27,7 @@ pub mod opensearch;
 pub mod operations;
 pub mod pos;
 pub mod pos_desk;
+pub mod pos_find;
 pub mod price_rules;
 pub mod reports;
 pub mod rewrites;

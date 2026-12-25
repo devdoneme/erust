@@ -149,5 +149,6 @@ pub async fn http(app: &larust_core::Application) -> Result<larust_http::axum::R
     let router = route.into_axum_router().fallback_service(files);
     let whole = services::store::wrap(router, &app.config().api_prefix);
     let whole = whole.layer(larust_http::axum::middleware::from_fn(services::oauth::layer));
+    let whole = whole.layer(larust_http::axum::middleware::from_fn(middleware::security_headers::layer));
     Ok(whole.layer(larust_http::axum::middleware::from_fn(services::audit::layer)))
 }

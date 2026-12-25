@@ -34,11 +34,12 @@ function show(name) {
 // --- this browser tab remembers the sale, so a reload loses nothing ---
 const fields = () => Object.fromEntries(FIELDS.map((id) => [id, $(id).value]));
 function remember() {
-    sessionStorage.setItem('pos', JSON.stringify({ sessionId, cart, customer, saleId, fields: fields() }));
+    sessionStorage.setItem('pos', JSON.stringify({ sessionId, cart, customer, saleId, filter, fields: fields() }));
 }
 function restore(saved) {
     cart = saved.cart;
     customer = saved.customer;
+    if (saved.filter) filter = { ...filter, ...saved.filter };
     for (const [id, value] of Object.entries(saved.fields)) if ($(id)) $(id).value = value;
 }
 
@@ -64,6 +65,7 @@ async function enter(chosenRegister, id) {
     show('sell');
     await showParked();
     changed();
+    await browse();
 }
 async function start() {
     const me = await api('me');
@@ -110,14 +112,28 @@ function add(product) {
 }
 const paid = () => METHODS.reduce((sum, m) => sum + Number($(m).value), 0);
 
+// The amount due itself, then the next round notes a customer would usually hand over.
+function cashSuggestions(due) {
+    const amounts = new Set([due]);
+    for (const step of [1, 5, 10, 20, 50, 100]) amounts.add(Math.ceil(due / step) * step);
+    return [...amounts].filter((v) => v >= due).sort((a, b) => a - b).slice(0, 5);
+}
+
 function draw() {
     const lines = cart.map((line) => {
-        const qty = el('input', '', { type: 'number', min: 1, value: line.qty });
-        qty.setAttribute('aria-label', t('Quantity of {0}', line.name));
-        qty.addEventListener('change', () => {
-            line.qty = Math.max(1, Math.floor(Number(qty.value)) || 1);
+        // A stepper, as on a till: the buttons are big enough to press with a finger.
+        const less = button('−', () => {
+            line.qty = Math.max(1, line.qty - 1);
             changed();
         });
+        less.setAttribute('aria-label', t('Less {0}', line.name));
+        const more = button('+', () => {
+            line.qty += 1;
+            changed();
+        });
+        more.setAttribute('aria-label', t('More {0}', line.name));
+        const qty = el('span', '', { className: 'stepper' });
+        qty.append(less, el('span', String(line.qty), { className: 'qty' }), more);
         const remove = button('×', () => {
             cart = cart.filter((l) => l !== line);
             changed();
@@ -146,6 +162,13 @@ function draw() {
         if (paid()) rows.push(row(t(left > 0 ? 'Still due' : 'Change'), num(amount(Math.abs(left)))));
     }
     fill('totals', ...rows);
+    // One tap fills the cash box with a likely amount handed over.
+    const due = quoted ? Math.round(quoted.grand_total * 100) / 100 : 0;
+    fill('quick-cash', ...(quoted ? cashSuggestions(due) : []).map((v) => button(amount(v), () => {
+        $('cash').value = v;
+        remember();
+        draw();
+    })));
     $('charge').disabled = !quoted;
     $('exact').disabled = !quoted;
     $('park').disabled = !cart.length;
@@ -190,23 +213,143 @@ $('exact').addEventListener('click', () => {
     draw();
 });
 
-onSubmit('search', async () => {
-    const q = $('q').value.trim();
-    if (!q) return;
-    const found = await api(`products?register_id=${register.id}&q=${encodeURIComponent(q)}`);
-    if (found.exact) {
-        add(found.items[0]);
-        $('q').value = '';
-        fill('results');
-        return;
-    }
-    if (!found.items.length) say(t('Nothing found.'), true);
-    fill('results', ...found.items.map((p) => {
+// --- finding products: words or a scan, and what narrows them down ---
+const NO_FILTER = { path: [], stock: false, attributes: {}, min: '', max: '', sort: '' };
+let filter = structuredClone(NO_FILTER); // `path` is the category and those above it
+let choices = { categories: [], attributes: [] };
+let shownPage = 1;
+let lookRun = 0;
+
+const category = () => filter.path.at(-1) ?? 0;
+const narrowed = () => Boolean(filter.path.length || filter.stock || filter.min || filter.max || Object.keys(filter.attributes).length);
+
+function tiles(items) {
+    return items.map((p) => {
         const b = button(p.name, () => add(p));
         b.append(el('small', p.sku));
         if (p.price !== null) b.append(el('small', `${amount(p.price)}, ${t('{0} in stock', p.qty)}`));
         return b;
+    });
+}
+/// Fetches what fits. An answer that comes after a newer question is dropped.
+async function look(q = '', page = 1) {
+    const now = ++lookRun;
+    const ask = new URLSearchParams({ register_id: register.id, q, page, sort: filter.sort, min: filter.min, max: filter.max });
+    if (category()) ask.set('category', category());
+    if (filter.stock) ask.set('in_stock', 1);
+    for (const [name, value] of Object.entries(filter.attributes)) ask.set(`a_${name}`, value);
+    const found = await api(`products?${ask}`);
+    if (now !== lookRun) return null;
+    if (found.exact) return found;
+    shownPage = page;
+    if (page > 1) $('results').append(...tiles(found.items));
+    else if (found.items.length) fill('results', ...tiles(found.items));
+    else {
+        const none = el('p', t(narrowed() ? 'No product fits these filters.' : 'Nothing found.'), { className: 'none' });
+        fill('results', none);
+    }
+    $('results-more').hidden = !found.more;
+    return found;
+}
+async function browse() {
+    if (!register) return;
+    await loadFilters();
+    await look();
+}
+
+async function loadFilters() {
+    const load = async () => { choices = await api(`filters?register_id=${register.id}&category=${category()}`); };
+    await load();
+    // A category that was remembered may be gone by now.
+    let level = choices.categories;
+    const known = filter.path.every((id) => {
+        const here = level.find((c) => c.id === id);
+        level = here?.children ?? [];
+        return here;
+    });
+    if (!known) {
+        filter = structuredClone(NO_FILTER);
+        remember();
+        await load();
+    }
+    drawFilters();
+}
+function drawFilters() {
+    const chip = (name, path, on) => {
+        const b = button(name, () => narrow({ path, attributes: {} }));
+        b.setAttribute('aria-pressed', on);
+        return b;
+    };
+    fill('categories', ...(choices.categories.length ? [chip(t('All'), [], !filter.path.length)] : []),
+        ...choices.categories.map((c) => chip(c.name, [c.id], filter.path[0] === c.id)));
+    // Below the chosen one: a chip goes a level down, the first one back up.
+    let level = choices.categories;
+    let inside = null;
+    let above = [];
+    filter.path.forEach((id, depth) => {
+        const here = level.find((c) => c.id === id);
+        if (!here?.children.length) return;
+        inside = here;
+        above = filter.path.slice(0, depth + 1);
+        level = here.children;
+    });
+    $('subcategories').hidden = !inside;
+    fill('subcategories', ...(inside ? [
+        ...(above.length > 1 ? [chip('←', above.slice(0, -1), false)] : []),
+        chip(t('All of {0}', inside.name), above, filter.path.length === above.length),
+        ...level.map((c) => chip(c.name, [...above, c.id], category() === c.id)),
+    ] : []));
+    fill('attributes', ...choices.attributes.map((a) => {
+        const select = el('select');
+        select.setAttribute('aria-label', a.label);
+        select.append(el('option', a.label, { value: '' }), ...a.values.map((v) => el('option', `${a.label}: ${v}`, { value: v })));
+        select.value = filter.attributes[a.name] ?? '';
+        select.classList.toggle('chosen', Boolean(select.value));
+        select.addEventListener('change', () => run(select, () => {
+            const attributes = { ...filter.attributes, [a.name]: select.value };
+            if (!select.value) delete attributes[a.name];
+            return narrow({ attributes });
+        }));
+        return select;
     }));
+    $('in-stock').setAttribute('aria-pressed', filter.stock);
+    for (const [id, name, label] of [['price-min', 'min', 'Price from'], ['price-max', 'max', 'Price to']]) {
+        $(id).value = filter[name];
+        $(id).placeholder = t(label);
+        $(id).setAttribute('aria-label', t(label));
+        $(id).classList.toggle('chosen', Boolean(filter[name]));
+    }
+    $('sort').value = filter.sort;
+    $('sort').setAttribute('aria-label', t('Order of products'));
+    $('filter-clear').hidden = !narrowed();
+}
+/// Changes the filter, keeping the words typed.
+async function narrow(change) {
+    const moved = change.path !== undefined;
+    filter = { ...filter, ...change };
+    remember();
+    drawFilters();
+    if (moved) await loadFilters();
+    const found = await look($('q').value.trim());
+    // The words are a barcode or SKU after all: show it, but only a scan sells it.
+    if (found?.exact) {
+        fill('results', ...tiles(found.items));
+        $('results-more').hidden = true;
+    }
+}
+onClick('in-stock', () => narrow({ stock: !filter.stock }));
+onClick('filter-clear', () => narrow({ ...structuredClone(NO_FILTER), sort: filter.sort }));
+onClick('more-products', () => look($('q').value.trim(), shownPage + 1));
+onSubmit('filters', () => narrow({ min: $('price-min').value, max: $('price-max').value }));
+for (const id of ['price-min', 'price-max']) $(id).addEventListener('change', () => run($(id), () => narrow({ min: $('price-min').value, max: $('price-max').value })));
+$('sort').addEventListener('change', () => run($('sort'), () => narrow({ sort: $('sort').value })));
+
+onSubmit('search', async () => {
+    const found = await look($('q').value.trim());
+    if (!found?.exact) return;
+    add(found.items[0]);
+    $('q').value = '';
+    await look();
 });
 
 function receiptLink(order) {
@@ -228,7 +371,7 @@ onSubmit('pay', async () => {
         throw error;
     }
     clearSale();
-    fill('results');
+    await browse();
     say(t('Sold. Change: {0}.', amount(receipt.change)));
     $('message').append(' ', receiptLink(receipt.order_id));
     $('q').focus();
@@ -252,23 +395,41 @@ function choose(found) {
     $('customer-new').hidden = true;
     changed();
 }
+// The customer being corrected in the form, or 0 when the form adds a new one.
+let editing = 0;
+function openCustomerForm(c = null) {
+    editing = c ? c.id : 0;
+    $('new-name').value = c ? c.name : '';
+    $('new-phone').value = c?.telephone ?? '';
+    $('new-email').value = c?.email ?? '';
+    $('customer-new').hidden = false;
+    $('new-name').focus();
+}
 onSubmit('customer-find', async () => {
     const found = await api(`customers?q=${encodeURIComponent($('customer-q').value)}`);
     if (!found.length) say(t('Nothing found.'), true);
     fill('customer-results', ...found.map((c) => {
         const b = button(c.name, () => choose({ id: c.id, name: c.name }));
         b.append(el('small', [c.telephone, c.email, c.group, t('{0} orders', c.orders_count)].filter(Boolean).join(', ')));
-        return b;
+        const edit = button(t('Edit'), () => openCustomerForm(c));
+        return row2(b, edit);
     }));
 });
 onClick('customer-add', () => {
-    $('customer-new').hidden = !$('customer-new').hidden;
+    if (!$('customer-new').hidden && !editing) {
+        $('customer-new').hidden = true;
+        return;
+    }
+    openCustomerForm();
     if (/^[+\d\s.-]+$/.test($('customer-q').value)) $('new-phone').value = $('customer-q').value.trim();
-    $('new-name').focus();
 });
 onSubmit('customer-new', async () => {
     const name = $('new-name').value.trim();
-    const id = await api('customers', { firstname: name, telephone: $('new-phone').value, email: $('new-email').value });
+    const values = { firstname: name, telephone: $('new-phone').value, email: $('new-email').value };
+    const id = editing
+        ? (await api(`customers/${editing}/update`, values), editing)
+        : await api('customers', values);
+    editing = 0;
     $('customer-new').reset();
     choose({ id, name });
 });
@@ -343,21 +504,38 @@ onSubmit('give-back', async () => {
     $('message').append(' ', receiptLink(receipt.order_id));
 });
 
+// Cancelling a sale gives back everything still left on it, through the same return.
+onClick('cancel-sale', () => {
+    if (!confirm(t('Cancel the whole sale and give back all of it?'))) return;
+    for (const input of $('returnable').querySelectorAll('input')) if (!input.disabled) input.value = input.max;
+    $('give-back').requestSubmit();
+});
+
 // --- past sales ---
-async function history() {
-    const found = await api(`sales?register_id=${register.id}&q=${encodeURIComponent($('history-q').value)}`);
-    fill('history-rows', ...found.map((s) => {
-        const actions = el('span');
-        actions.append(receiptLink(s.order_id), ' ', button(t('Return'), async () => {
-            $('order').value = s.order_id;
-            show('return');
-            await findSale(s.order_id);
-        }));
-        return row(String(s.order_id), time(s.created_at), s.customer, num(money(s.grand_total, s.currency_code)), t(s.status), actions);
+// The server gives 50 at a time, newest first; "Load more" asks for the older ones.
+const PAGE = 50;
+let historyFound = [];
+function historyRow(s) {
+    const actions = el('span');
+    actions.append(receiptLink(s.order_id), ' ', button(t('Return'), async () => {
+        $('order').value = s.order_id;
+        show('return');
+        await findSale(s.order_id);
     }));
+    return row(String(s.order_id), time(s.created_at), s.customer, num(money(s.grand_total, s.currency_code)), t(s.status), actions);
+}
+async function history(older = false) {
+    const q = encodeURIComponent($('history-q').value);
+    const before = older && historyFound.length ? `&before=${historyFound[historyFound.length - 1].order_id}` : '';
+    const found = await api(`sales?register_id=${register.id}&q=${q}${before}`);
+    historyFound = older ? historyFound.concat(found) : found;
+    fill('history-rows', ...historyFound.map(historyRow));
+    $('history-more').hidden = found.length < PAGE;
+    if (!found.length && !older) say(t('Nothing found.'), true);
     show('history');
 }
-onSubmit('history-find', history);
+onSubmit('history-find', () => history(false));
+onClick('history-more', () => history(true));
 
 // --- the drawer ---
 async function drawer() {
@@ -393,6 +571,7 @@ onClick('to-drawer', drawer);
 onClick('to-history', history);
 translatePage(() => {
     draw();
+    if (sessionId) run($('results'), browse);
     if (!$('drawer').hidden) run($('to-drawer'), drawer);
     if (!$('history').hidden) run($('to-history'), history);
     if (sessionId) run($('parked'), showParked);

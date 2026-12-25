@@ -509,10 +509,52 @@ pub struct Integration {
 const INTEGRATION_TAKEN: &str = "An integration with this name already exists.";
 
 /// Secrets are sent there, so not in the clear, except on this computer.
+/// Not into the server's own network either: an address that is private,
+/// loopback or link-local (such as the cloud metadata service) is refused,
+/// unless it is this computer.
 fn is_endpoint(url: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(url) else { return false };
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let host = url.host_str().unwrap_or_default();
+    let local = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    if !local && internal_host(host) {
+        return false;
+    }
     (url.scheme() == "https" || (url.scheme() == "http" && local)) && url.username().is_empty() && url.password().is_none()
+}
+
+/// A literal private, loopback, link-local or unspecified address, or a name
+/// that only resolves inside a network. Names on the internet are not resolved
+/// here, so a public name that points inward is not caught.
+fn internal_host(host: &str) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    match bare.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified(),
+        Ok(std::net::IpAddr::V6(ip)) => {
+            let first = ip.segments()[0];
+            ip.is_loopback() || ip.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+        Err(_) => {
+            let name = bare.to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".local") || name.ends_with(".internal") || name.ends_with(".localdomain")
+        }
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::is_endpoint;
+
+    #[test]
+    fn callbacks_stay_out_of_the_server_network() {
+        assert!(is_endpoint("https://hooks.example.com/erust"));
+        assert!(is_endpoint("http://localhost:8080/erust"));
+        assert!(!is_endpoint("https://169.254.169.254/latest/meta-data"));
+        assert!(!is_endpoint("https://10.0.0.5/hook"));
+        assert!(!is_endpoint("https://192.168.1.9/hook"));
+        assert!(!is_endpoint("https://[fd00::1]/hook"));
+        assert!(!is_endpoint("https://printer.internal/hook"));
+        assert!(!is_endpoint("http://example.com/hook"));
+    }
 }
 
 fn check_integration(who: &Caller, i: &Integration) -> ApiResult<String> {
