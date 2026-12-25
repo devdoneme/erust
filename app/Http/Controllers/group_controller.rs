@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::middleware::admin::authorize;
 use crate::models::product::money;
-use crate::services::{price_rules, ApiError, ApiResult};
+use crate::services::{methods, price_rules, store, ApiError, ApiResult};
 
 const GROUPS: &str = "Magento_Customer::group";
 const PRODUCTS: &str = "Magento_Catalog::products";
@@ -27,9 +27,12 @@ fn is_money(value: f64) -> bool {
 /// GET /V1/customerGroups/search - all groups; there are only a few.
 pub async fn list(headers: HeaderMap) -> ApiResult<Json<Value>> {
     authorize(&headers, GROUPS).await?;
-    let rows: Vec<(i64, String)> =
-        sqlx::query_as("SELECT id, code FROM customer_groups ORDER BY id").fetch_all(pool()?).await?;
-    let items: Vec<Value> = rows.iter().map(|(id, code)| json!({ "id": id, "code": code })).collect();
+    let rows: Vec<(i64, String, i64)> = sqlx::query_as(
+        "SELECT g.id, g.code::TEXT, (SELECT COUNT(*) FROM customers c WHERE c.group_id = g.id) FROM customer_groups g ORDER BY g.id",
+    )
+    .fetch_all(pool()?)
+    .await?;
+    let items: Vec<Value> = rows.iter().map(|(id, code, customers)| json!({ "id": id, "code": code, "customers": customers })).collect();
     Ok(Json(json!({ "total_count": items.len(), "items": items })))
 }
 
@@ -43,12 +46,63 @@ struct Group {
     code: String,
 }
 
-pub async fn create(headers: HeaderMap, Json(body): Json<SaveGroup>) -> ApiResult<Json<Value>> {
-    authorize(&headers, GROUPS).await?;
-    let code = body.group.code.trim();
-    if code.is_empty() || code.len() > 32 || code.eq_ignore_ascii_case(ALL_GROUPS) {
+fn check_code(code: &str) -> ApiResult<&str> {
+    let code = code.trim();
+    if code.is_empty() || code.chars().count() > 32 || code.eq_ignore_ascii_case(ALL_GROUPS) {
         return Err(ApiError::bad_request("A group code of 1 to 32 characters is required."));
     }
+    Ok(code)
+}
+
+/// PUT /V1/customerGroups/{id} - a new name. Group 0 is for visitors who are
+/// not signed in and stays as it is.
+pub async fn rename(headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<SaveGroup>) -> ApiResult<Json<Value>> {
+    authorize(&headers, GROUPS).await?;
+    let code = check_code(&body.group.code)?;
+    let done = sqlx::query("UPDATE customer_groups SET code = $1 WHERE id = $2 AND id > 0").bind(code).bind(id).execute(pool()?).await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::not_found("No such customer group."));
+    }
+    Ok(Json(json!({ "id": id, "code": code })))
+}
+
+/// DELETE /V1/customerGroups/{id} - its customers go to General, group 1.
+pub async fn delete(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
+    authorize(&headers, GROUPS).await?;
+    if id == 0 || id == 1 {
+        return Err(ApiError::bad_request("This group is needed and cannot be deleted."));
+    }
+    let mut tx = pool()?.begin().await?;
+    // A rule whose last group went away would be for everybody.
+    let rules: Vec<(String,)> = sqlx::query_as(
+        "SELECT name FROM (SELECT name, group_ids FROM catalog_rules UNION ALL SELECT name, group_ids FROM sales_rules) r \
+         WHERE $1 IN (SELECT value::BIGINT FROM jsonb_array_elements_text(r.group_ids::JSONB)) ORDER BY name LIMIT 5",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !rules.is_empty() {
+        let names: Vec<String> = rules.into_iter().map(|r| r.0).collect();
+        return Err(ApiError::bad_request(format!("Price rules use this group: {}.", names.join(", "))));
+    }
+    for query in [
+        "UPDATE customers SET group_id = 1 WHERE group_id = $1",
+        "DELETE FROM tier_prices WHERE group_id = $1",
+        "DELETE FROM catalogrule_product_price WHERE group_id = $1",
+    ] {
+        sqlx::query(query).bind(id).execute(&mut *tx).await?;
+    }
+    let done = sqlx::query("DELETE FROM customer_groups WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::not_found("No such customer group."));
+    }
+    tx.commit().await?;
+    Ok(Json(true))
+}
+
+pub async fn create(headers: HeaderMap, Json(body): Json<SaveGroup>) -> ApiResult<Json<Value>> {
+    authorize(&headers, GROUPS).await?;
+    let code = check_code(&body.group.code)?;
     let (id,): (i64,) =
         sqlx::query_as("INSERT INTO customer_groups (code) VALUES ($1) ON CONFLICT (code) DO NOTHING RETURNING id")
             .bind(code)
@@ -236,15 +290,64 @@ pub async fn save_table_rates(headers: HeaderMap, Json(body): Json<TableRates>) 
     Ok(Json(true))
 }
 
+#[derive(Deserialize)]
+pub struct OneRate {
+    /// The one to change; a new one without.
+    id: Option<i64>,
+    #[serde(flatten)]
+    rate: TableRate,
+}
+
+/// PUT /admin/table-rates - adds or changes one.
+pub async fn save_table_rate(headers: HeaderMap, Json(body): Json<OneRate>) -> ApiResult<Json<bool>> {
+    authorize(&headers, SHIPPING).await?;
+    let rate = &body.rate;
+    let place = methods::TablePlace::read(&rate.country_id, &rate.postcode).map_err(|why| ApiError::bad_request(format!("Table rate: {why}")))?;
+    if !is_money(rate.min_subtotal) || !is_money(rate.price) {
+        return Err(ApiError::bad_request("Every rate needs a country and postcode ('*' for any) and valid amounts."));
+    }
+    let mut tx = pool()?.begin().await?;
+    if let Some(id) = body.id {
+        let done = sqlx::query("UPDATE shipping_tablerates SET country_id = $1, postcode = $2, min_subtotal_cents = $3, price_cents = $4 WHERE id = $5")
+            .bind(&place.country)
+            .bind(&place.postcode)
+            .bind(cents(rate.min_subtotal))
+            .bind(cents(rate.price))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        if done.rows_affected() == 0 {
+            return Err(ApiError::not_found("The rate doesn't exist any more."));
+        }
+    } else if !methods::save_table_rate(&mut tx, &place, cents(rate.min_subtotal), cents(rate.price)).await? {
+        return Err(ApiError::bad_request("There is already a rate for this place."));
+    }
+    tx.commit().await?;
+    Ok(Json(true))
+}
+
+pub async fn delete_table_rate(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
+    authorize(&headers, SHIPPING).await?;
+    let done = sqlx::query("DELETE FROM shipping_tablerates WHERE id = $1").bind(id).execute(pool()?).await?;
+    if done.rows_affected() == 0 { Err(ApiError::not_found("The rate doesn't exist any more.")) } else { Ok(Json(true)) }
+}
+
+/// GET /admin/table-rates - and whether shoppers are offered them.
+pub async fn admin_table_rates(headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let Json(rates) = table_rates(headers).await?;
+    let offered = methods::carriers(&*store::current().await?).iter().any(|c| c.0 == "tablerate");
+    Ok(Json(json!({ "rates": rates, "offered": offered })))
+}
+
 pub async fn table_rates(headers: HeaderMap) -> ApiResult<Json<Value>> {
     authorize(&headers, SHIPPING).await?;
-    let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
-        "SELECT country_id, postcode, min_subtotal_cents, price_cents FROM shipping_tablerates \
+    let rows: Vec<(i64, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT id, country_id::TEXT, postcode::TEXT, min_subtotal_cents, price_cents FROM shipping_tablerates \
          ORDER BY country_id, postcode, min_subtotal_cents",
     )
     .fetch_all(pool()?)
     .await?;
-    Ok(Json(rows.into_iter().map(|(country, postcode, min, price)| json!({
-        "country_id": country, "postcode": postcode, "min_subtotal": money(min), "price": money(price),
+    Ok(Json(rows.into_iter().map(|(id, country, postcode, min, price)| json!({
+        "id": id, "country_id": country, "postcode": postcode, "min_subtotal": money(min), "price": money(price),
     })).collect()))
 }

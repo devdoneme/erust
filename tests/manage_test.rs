@@ -122,6 +122,46 @@ async fn content_reviews_rates_and_websites() {
     assert_eq!(api.ok("GET", &format!("{rewrites}?q=B.HTML"), null.clone()).await["items"][0]["target_path"], "a.html");
     api.ok("DELETE", &format!("{rewrites}/{id}"), null.clone()).await;
 
+    // --- agreements ---
+    let terms = "/api/v1/admin/agreements";
+    let term = |active: bool, text: &str| json!({ "store_id": 0, "name": "Terms", "content": text, "checkbox_text": "I agree", "mode": "manual", "is_active": active });
+    let id = api.ok("POST", terms, term(true, "Be nice")).await;
+    assert_eq!(api.status("POST", terms, term(true, " ")).await, BAD);
+    let setting = json!({ "scope": "default", "path": "checkout/options/enable_agreements", "value": "1" });
+    assert_eq!(api.ok("GET", terms, null.clone()).await["asked"], false);
+    api.ok("PUT", "/rest/V1/config", setting).await;
+    assert_eq!(api.ok("GET", "/rest/V1/carts/licence", null.clone()).await[0]["content"], "Be nice");
+    api.ok("PUT", &format!("{terms}/{id}"), term(false, "Be kind")).await;
+    assert_eq!(api.ok("GET", "/rest/V1/carts/licence", null.clone()).await, json!([]));
+    let found = api.ok("GET", terms, null.clone()).await;
+    assert_eq!((&found["asked"], &found["items"][0]["content"]), (&json!(true), &json!("Be kind")));
+    api.ok("DELETE", &format!("{terms}/{id}"), null.clone()).await;
+
+    // --- newsletter ---
+    let news = "/api/v1/admin/subscribers";
+    for email in ["r@example.com", "=cmd@example.com", "gone@example.com"] {
+        api.ok("POST", "/rest/V1/newsletter/subscribe", json!({ "email": email })).await;
+    }
+    let found = api.ok("GET", &format!("{news}?q=GONE"), null.clone()).await;
+    let gone = found["items"][0]["id"].clone();
+    assert!(found["total"] == 1 && found["items"][0]["created_at"].is_i64(), "{found}");
+    api.ok("PUT", &format!("{news}/{gone}"), json!({ "status": "unsubscribed" })).await;
+    let (status, file) = api.send("GET", &format!("{news}/export"), "test-token", null.clone()).await;
+    assert_eq!((status, file.as_str()), (OK, "email,name\r\nr@example.com,R V\r\n'=cmd@example.com,\r\n"));
+    api.ok("POST", "/rest/V1/newsletter/subscribe", json!({ "email": "Gone@example.com" })).await;
+    assert_eq!(api.ok("GET", &format!("{news}?status=subscribed"), null.clone()).await["total"], 3, "back again");
+    api.ok("DELETE", &format!("{news}/{gone}"), null.clone()).await;
+    assert_eq!(api.send("GET", &format!("{news}/export"), "", null.clone()).await.0, StatusCode::UNAUTHORIZED);
+
+    // --- contact messages ---
+    let inbox = "/api/v1/admin/messages";
+    api.ok("POST", "/rest/V1/contact", json!({ "name": "An", "email": "an@example.com", "comment": "Còn hàng không?" })).await;
+    let id = api.ok("GET", &format!("{inbox}?status=new&q=hàng"), null.clone()).await["items"][0]["id"].clone();
+    api.ok("PUT", &format!("{inbox}/{id}"), json!({ "handled": true })).await;
+    assert_eq!(api.ok("GET", &format!("{inbox}?status=new"), null.clone()).await["total"], 0);
+    assert_eq!(api.ok("GET", &format!("{inbox}?status=handled"), null.clone()).await["total"], 1);
+    api.ok("DELETE", &format!("{inbox}/{id}"), null.clone()).await;
+
     // --- currency rates ---
     let rates = "/rest/V1/directory/currency/rates";
     assert_eq!(api.send("GET", rates, "", null.clone()).await.0, StatusCode::UNAUTHORIZED);

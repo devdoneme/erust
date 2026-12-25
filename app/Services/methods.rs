@@ -123,10 +123,52 @@ impl Rate {
     }
 }
 
-/// The most specific row wins, then the highest order value reached.
-const TABLE_RATE: &str = "SELECT price_cents FROM shipping_tablerates \
-    WHERE country_id IN ($1, '*') AND postcode IN ($2, '*') AND min_subtotal_cents <= $3 \
-    ORDER BY country_id = '*', postcode = '*', min_subtotal_cents DESC LIMIT 1";
+/// The most specific row wins, then the highest order value reached. A
+/// postcode such as `70*` is for all that start with 70.
+const TABLE_RATE: &str = "SELECT price_cents FROM shipping_tablerates WHERE country_id IN ($1, '*') AND min_subtotal_cents <= $3 \
+    AND CASE WHEN right(postcode, 1) = '*' THEN starts_with(upper(COALESCE(btrim($2), '')) COLLATE \"C\", upper(left(postcode, -1)) COLLATE \"C\") \
+        ELSE postcode = btrim($2) END \
+    ORDER BY country_id = '*', right(postcode, 1) = '*', length(postcode) DESC, min_subtotal_cents DESC LIMIT 1";
+
+/// Where a row of the table is for; `*` is everywhere.
+pub struct TablePlace {
+    pub country: String,
+    pub postcode: String,
+}
+
+impl TablePlace {
+    pub fn read(country: &str, postcode: &str) -> Result<Self, &'static str> {
+        let country = match country.trim() {
+            "*" => "*",
+            code => super::exchange::country(code).ok_or("unknown country")?,
+        };
+        let postcode = match postcode.trim().to_uppercase() {
+            text if text.is_empty() => "*".to_string(),
+            text => text,
+        };
+        let start = postcode.strip_suffix('*').unwrap_or(&postcode);
+        if postcode.len() > 20 || !start.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-') {
+            return Err("the postcode must be like 70000 or 70*");
+        }
+        Ok(Self { country: country.into(), postcode })
+    }
+}
+
+/// Adds a row, or changes the price of the one for the same place and order
+/// value and answers false.
+pub async fn save_table_rate(tx: &mut sqlx::Transaction<'_, sqlx::Any>, place: &TablePlace, from: i64, cents: i64) -> ApiResult<bool> {
+    let (new,): (i64,) = sqlx::query_as(
+        "INSERT INTO shipping_tablerates (country_id, postcode, min_subtotal_cents, price_cents) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (country_id, postcode, min_subtotal_cents) DO UPDATE SET price_cents = excluded.price_cents RETURNING (xmax = 0)::INT::BIGINT",
+    )
+    .bind(&place.country)
+    .bind(&place.postcode)
+    .bind(from)
+    .bind(cents)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(new == 1)
+}
 
 /// Rates for goods worth `value` after discount, going to `country`.
 pub async fn rates(

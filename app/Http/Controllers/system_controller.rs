@@ -1,10 +1,10 @@
 //! `/api/v1/admin/system`: Magento's System menu. Moving data in and out,
 //! caches and indexes, the action log, events, notices and
 //! the words the search knows.
-use larust_http::axum::body::{to_bytes, Body};
+use larust_http::axum::body::to_bytes;
 use larust_http::axum::extract::{Path, Query, Request};
-use larust_http::axum::http::{header, HeaderMap};
-use larust_http::axum::response::{IntoResponse, Response};
+use larust_http::axum::http::HeaderMap;
+use larust_http::axum::response::Response;
 use larust_http::axum::Json;
 use larust_support::config_env::env;
 use larust_support::orm::{pool, sqlx};
@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::middleware::admin::{allowed, authorize, username};
 use crate::modules;
 use crate::services::operations::{self, Outcome, Task};
-use crate::services::{acl, cache, channels, exchange, meili, opensearch, price_rules, tax, token, ApiError, ApiResult};
+use crate::services::{acl, cache, channels, csv, exchange, meili, opensearch, price_rules, tax, token, ApiError, ApiResult};
 
 const IMPORT: &str = "Magento_ImportExport::import";
 const EXPORT: &str = "Magento_ImportExport::export";
@@ -39,15 +39,6 @@ fn bad(message: &str) -> ApiError {
 
 fn parsed(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_default()
-}
-
-fn download(name: &str, text: String) -> Response {
-    let headers = [
-        (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
-        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
-        (header::CACHE_CONTROL, "no-store".to_string()),
-    ];
-    (headers, Body::from(text)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -87,7 +78,7 @@ async fn may_exchange(headers: &HeaderMap, own: &str, entity: &str) -> ApiResult
 /// GET /admin/system/export/{entity}
 pub async fn export(headers: HeaderMap, Path(entity): Path<String>) -> ApiResult<Response> {
     may_exchange(&headers, EXPORT, &entity).await?;
-    Ok(download(&format!("{entity}.csv"), exchange::export(&entity).await?.0))
+    Ok(csv::download(&format!("{entity}.csv"), exchange::export(&entity).await?.0))
 }
 
 #[derive(Deserialize)]
@@ -317,7 +308,7 @@ pub async fn schedule_file(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult
         return Err(bad("Only exported files can be downloaded."));
     }
     let text = tokio::fs::read_to_string(exchange::file(&name)?).await;
-    Ok(download(&name, text.map_err(|_| ApiError::not_found("The file has not been written yet."))?))
+    Ok(csv::download(&name, text.map_err(|_| ApiError::not_found("The file has not been written yet."))?))
 }
 
 // --- tools ---
@@ -471,7 +462,7 @@ pub async fn archive(headers: HeaderMap, Path(month): Path<String>) -> ApiResult
     let row: Option<(String, String)> =
         sqlx::query_as("SELECT month, content FROM admin_log_archives WHERE month = $1").bind(month).fetch_optional(pool()?).await?;
     let (month, text) = row.ok_or_else(|| ApiError::not_found("There is no such archive."))?;
-    Ok(download(&format!("action-log-{month}.csv"), text))
+    Ok(csv::download(&format!("action-log-{month}.csv"), text))
 }
 
 // --- events ---

@@ -334,7 +334,7 @@ Without that variable the test is skipped.
   `POST /rest/V1/bundle-products/{sku}/components` (not Magento's path).
 - Product search supports `sku eq`, `name like`, `price gteq/lteq`, one filter
   per group.
-- Offline shipping and payment methods only; tax is one rate per country (`tax_rates` table, empty by default). Price rules have no nested conditions.
+- Offline shipping and payment methods only; one tax rate applies to an order (see Taxes). Price rules have no nested conditions.
 - A static `ADMIN_TOKEN` also works (full access). Create accounts with
   `ADMIN_PASSWORD=... cargo run -- admin:create <name> [resource,resource]`.
 - Response bodies carry a subset of Magento's fields.
@@ -351,6 +351,22 @@ Without that variable the test is skipped.
 Each account chooses its own theme, colour and menu layout under *Tài khoản của tôi → Thiết lập giao diện* (`PUT /api/v1/admin/account/layout`).
 
 Reviews, URL rewrites, pages, blocks, currency rates and the tree of websites, groups and store views have screens in the menus where Magento has them. They use `/api/v1/admin/reviews`, `/api/v1/admin/rewrites` and `/api/v1/admin/cms/{pages|blocks}`, which list drafts and the text as typed and change things by id; `store_id` 0 is every store view.
+
+The same goes for invoices, shipments and credit memos (`/api/v1/admin/documents/{invoices|shipments|creditmemos}`), customer groups, newsletter subscribers, contact messages, checkout agreements and table rates. erust sends no newsletters: the subscribers can be exported. A group that a price rule names cannot be deleted; the customers of a deleted one go to group 1.
+
+Table rates take a postcode, the start of one (`70*`) or `*`. The nearest place wins, then the highest order value reached. The CSV file is Magento's, except that Region/State is always `*`.
+
+## Reports
+
+`GET /api/v1/admin/reports/{name}?from=&to=&by=day|month|year`, with `/export` after the name for a CSV file:
+
+- sales: `orders`, `tax`, `invoiced`, `shipping`, `refunds`, `coupons`
+- products: `bestsellers`, `low-stock` (`qty=`), `downloads`
+- customers: `customers`, `new-customers`
+- marketing: `abandoned-carts`, `cart-products`, `subscribers`
+- reviews: `reviews-products`, `reviews-customers`
+
+They are counted when asked for, so there are no statistics to refresh. Days are UTC, amounts are in the base currency, and canceled orders do not count. Search terms and product views are not recorded and have no report.
 
 ## System menu
 
@@ -422,10 +438,11 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | CMS pages, blocks, Variable | partial: plain text, variables; no widgets or page builder |
 | UrlRewrite | partial: managed by hand; none are generated from names |
 | Grouped products, product links | partial: REST and product page; links are not shown on pages |
-| Compare list, ProductAlert, SendFriend, Contact | partial: API only |
-| CheckoutAgreements, GiftMessage | partial: agreements at checkout, gift messages API only |
+| Compare list, ProductAlert, SendFriend | partial: API only |
+| Contact | partial: API and an admin inbox, no form in the shop |
+| CheckoutAgreements, GiftMessage | partial: agreements at checkout and in the admin, gift messages API only |
 | Sales order tools | partial: search, hold, comments |
-| Reports | partial: sales by day, bestsellers, low stock |
+| Reports | partial: no search terms or product views |
 | ImportExport | partial: products (eight columns, with pictures), customers, stock, tax rates; no deleting by file |
 | Sitemap, Robots, Rss | partial: generated on request, new products feed |
 | Directory countries | partial: 40 countries, no regions |
@@ -436,7 +453,8 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | Swatches, Weee, Msrp, Vault, Persistent, Multishipping, Captcha, TwoFactorAuth, LoginAsCustomer, videos in the gallery, async/bulk REST API | not started |
 | Adobe Commerce modules (Rma, Reward, GiftCard, Staging, ...) | not started |
 | Review | partial: one rating of 1 to 5, approval in the admin; written through the API |
-| Wishlist, Newsletter | partial: API only, erust paths |
+| Wishlist | partial: API only, erust paths |
+| Newsletter | partial: subscribers only, nothing is sent |
 | Address book, password reset | partial: API only |
 | Transactional email | partial: order confirmation, invoice, shipment, refund, password reset (`cargo run -- queue:work`) |
 | Other indexers | partial: catalog rule prices, search words; category products is a live view |

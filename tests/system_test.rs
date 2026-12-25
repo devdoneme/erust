@@ -174,6 +174,28 @@ async fn system() {
     assert_eq!(api.text("DELETE", &format!("{own}/{id}"), &boss, String::new()).await.0, OK);
     assert_eq!(raw("GET", url, String::new(), vec![]).await.0, StatusCode::NOT_FOUND, "nobody shows it any more");
 
+    // Shipping prices, in Magento's file.
+    let rates = "Country,Region/State,Zip/Postal Code,Order Subtotal (and above),Shipping Price\nVN,*,70*,0,20000\nvn,,,500000,0\n*,*,*,0,90.5\n";
+    assert_eq!(api.import(&boss, "table_rates", "", rates).await["created"], 3);
+    assert_eq!(api.import(&boss, "table_rates", "", rates).await["updated"], 3);
+    let (_, out) = api.text("GET", "/api/v1/admin/system/export/table_rates", &boss, String::new()).await;
+    assert!(out.contains("VN,*,70*,0.00,20000.00\r\n") && out.contains("VN,*,*,500000.00,0.00"), "{out}");
+    for (wrong, why) in [("XX,,,,1", "unknown country"), ("VN,HN,,,1", "not by state"), ("VN,,7_,,1", "the postcode must be"), ("VN,,,,", "must be amounts")] {
+        let found = api.import(&boss, "table_rates", "", &format!("{}\n{wrong}\n", rates.lines().next().unwrap())).await;
+        assert!(found["errors"][0].as_str().unwrap().contains(why), "{wrong}: {found}");
+    }
+    let table = "/api/v1/admin/table-rates";
+    let one = |id: Option<i64>, postcode: &str| json!({ "id": id, "country_id": "VN", "postcode": postcode, "min_subtotal": 0, "price": 15000 }).to_string();
+    assert_eq!(api.text("PUT", table, &boss, one(None, "70*")).await.0, BAD, "there is one");
+    assert_eq!(api.text("PUT", table, &boss, one(None, "10*")).await.0, OK);
+    let found: Value = serde_json::from_str(&api.text("GET", table, &boss, String::new()).await.1).unwrap();
+    let id = found["rates"].as_array().unwrap().iter().find(|r| r["postcode"] == "10*").unwrap()["id"].as_i64().unwrap();
+    assert_eq!(found["offered"], false);
+    assert_eq!(api.text("PUT", table, &boss, one(Some(id), "11*")).await.0, OK);
+    assert_eq!(api.text("GET", table, &clerk, String::new()).await.0, FORBIDDEN);
+    assert_eq!(api.text("DELETE", &format!("{table}/{id}"), &boss, String::new()).await.0, OK);
+    assert_eq!(number("SELECT COUNT(*) FROM shipping_tablerates").await, 3);
+
     let customers = "email,firstname,lastname,telephone,group\nlan@example.com,Lan,Trần,0901 234 567,wholesale\n";
     let status = api.text("POST", "/api/v1/admin/system/import?entity=customers", &clerk, customers.into()).await.0;
     assert_eq!(status, FORBIDDEN, "customers need a right of their own");

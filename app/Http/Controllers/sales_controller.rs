@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use larust_http::axum::extract::{Path, Query};
 use larust_http::axum::http::HeaderMap;
+use larust_http::axum::response::Response;
 use larust_http::axum::Json;
 use larust_support::orm::{pool, sqlx};
 use larust_support::serde_json::{json, Value};
@@ -14,7 +15,7 @@ use crate::controllers::catalog_controller::check_date;
 use crate::controllers::customer_controller::my_cart;
 use crate::middleware::admin::authorize;
 use crate::models::product::money;
-use crate::services::{fulfilment, ApiError, ApiResult};
+use crate::services::{csv, fulfilment, reports, ApiError, ApiResult};
 
 type OrderRow = (i64, String, String, i64, i64, String, i64);
 
@@ -292,6 +293,41 @@ pub async fn report(
         _ => return Err(ApiError::not_found("Unknown report.")),
     };
     Ok(Json(json!({ "from": period.from, "to": period.to, "items": rows })))
+}
+
+fn day() -> String {
+    "day".into()
+}
+
+#[derive(Deserialize)]
+pub struct AdminPeriod {
+    from: String,
+    to: String,
+    #[serde(default = "day")]
+    by: String,
+    #[serde(default)]
+    qty: i64,
+}
+
+/// Checks the rights and dates for one of the admin's reports.
+async fn wanted<'a>(headers: &HeaderMap, name: &str, p: &'a AdminPeriod) -> ApiResult<reports::Wanted<'a>> {
+    let resource = if name == "low-stock" { "Magento_CatalogInventory::cataloginventory" } else { "Magento_Reports::report" };
+    authorize(headers, resource).await?;
+    check_date(Some(&p.from)).await?;
+    check_date(Some(&p.to)).await?;
+    Ok(reports::Wanted { from: &p.from, to: &p.to, unit: &p.by, most: p.qty })
+}
+
+/// GET /admin/reports/{name}?from=&to=&by=day|month|year
+pub async fn admin_report(headers: HeaderMap, Path(name): Path<String>, Query(p): Query<AdminPeriod>) -> ApiResult<Json<Value>> {
+    let wanted = wanted(&headers, &name, &p).await?;
+    Ok(Json(json!({ "items": reports::rows(&name, &wanted).await? })))
+}
+
+/// GET /admin/reports/{name}/export - the same as a CSV file.
+pub async fn export_report(headers: HeaderMap, Path(name): Path<String>, Query(p): Query<AdminPeriod>) -> ApiResult<Response> {
+    let wanted = wanted(&headers, &name, &p).await?;
+    Ok(csv::download(&format!("{name}-{}-{}.csv", p.from, p.to), reports::file(&name, &wanted).await?))
 }
 
 #[derive(Deserialize)]

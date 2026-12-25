@@ -132,7 +132,7 @@ pub async fn subscribe(Json(body): Json<Subscribe>) -> ApiResult<Json<bool>> {
     if !email.contains('@') || email.len() > 254 {
         return Err(ApiError::bad_request("Please enter a valid email address."));
     }
-    sqlx::query("INSERT INTO newsletter_subscribers (email) VALUES ($1) ON CONFLICT DO NOTHING")
+    sqlx::query("INSERT INTO newsletter_subscribers (email) VALUES ($1) ON CONFLICT (email) DO UPDATE SET status = 'subscribed'")
         .bind(email)
         .execute(pool()?)
         .await?;

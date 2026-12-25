@@ -13,7 +13,7 @@ use crate::services::{content, rewrites, store, ApiError, ApiResult};
 pub(crate) const BLOCKS: &str = "Magento_Cms::block";
 const VARIABLES: &str = "Magento_Variable::variable";
 pub(crate) const REWRITES: &str = "Magento_UrlRewrite::urlrewrite";
-const AGREEMENTS: &str = "Magento_CheckoutAgreements::checkoutagreement";
+pub(crate) const AGREEMENTS: &str = "Magento_CheckoutAgreements::checkoutagreement";
 
 pub(crate) fn is_identifier(value: &str) -> bool {
     !value.is_empty() && value.len() <= 100 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))

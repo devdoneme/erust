@@ -33,6 +33,7 @@
     { "id": "Magento_CatalogRule::promo_catalog", "title": "Giảm giá sản phẩm" },
     { "id": "Magento_SalesRule::quote", "title": "Khuyến mãi giỏ hàng" },
     { "id": "Magento_Review::reviews_all", "title": "Đánh giá" },
+    { "id": "Magento_Newsletter::subscriber", "title": "Người đăng ký nhận tin" },
     { "id": "Magento_Search::synonyms", "title": "Từ đồng nghĩa khi tìm kiếm" },
     { "id": "Magento_UrlRewrite::urlrewrite", "title": "Chuyển hướng địa chỉ" }
   ] },

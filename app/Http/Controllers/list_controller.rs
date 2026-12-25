@@ -9,7 +9,8 @@ use serde::Deserialize;
 
 use crate::middleware::admin::authorize;
 use crate::models::product::money;
-use crate::services::{media, ApiError, ApiResult};
+use crate::controllers::catalog_controller::check_date;
+use crate::services::{emails, media, ApiError, ApiResult};
 
 const PRODUCTS: &str = "Magento_Catalog::products";
 const CATEGORIES: &str = "Magento_Catalog::categories";
@@ -34,6 +35,9 @@ pub struct List {
     category_id: i64,
     #[serde(default)]
     group_id: i64,
+    /// UTC days, both included.
+    from: Option<String>,
+    to: Option<String>,
     #[serde(default = "one")]
     page: i64,
     #[serde(default = "twenty")]
@@ -185,6 +189,60 @@ pub async fn rules(headers: HeaderMap, Path(kind): Path<String>) -> ApiResult<Js
         "rule_id": r.0, "name": r.1, "is_active": r.2 == 1, "from_date": r.3, "to_date": r.4, "simple_action": r.5,
         "discount_amount": if r.5 == "buy_x_get_y" { r.6 as f64 } else { money(r.6) }, "coupon_code": r.7, "times_used": r.8,
     })).collect()))
+}
+
+/// GET /admin/documents/{invoices|shipments|creditmemos}?q=&from=&to= - `q` is
+/// a number of the document or its order, or a part of the customer's name,
+/// email or tracking number.
+pub async fn all_documents(headers: HeaderMap, Path(kind): Path<String>, Query(l): Query<List>) -> ApiResult<Json<Value>> {
+    let (resource, table, kind, total, tracks) = match kind.as_str() {
+        "invoices" => ("Magento_Sales::sales_invoice", "sales_invoices", "invoice", "d.order_grand_total_cents", "'[]'"),
+        "shipments" => ("Magento_Sales::shipment", "sales_shipments", "shipment", "NULL::BIGINT", "d.tracks"),
+        "creditmemos" => ("Magento_Sales::sales_creditmemo", "sales_creditmemos", "creditmemo", "d.order_grand_total_cents", "'[]'"),
+        _ => return Err(ApiError::not_found("Unknown kind of document.")),
+    };
+    authorize(&headers, resource).await?;
+    check_date(l.from.as_deref()).await?;
+    check_date(l.to.as_deref()).await?;
+    let q = l.q.trim().trim_start_matches('#');
+    // Only the names chosen above are interpolated; every value is bound.
+    let from = format!(
+        "FROM (SELECT d.entity_id, d.order_id, d.created_at, {total} AS total, {tracks} AS tracks, o.customer_email, o.order_currency_code, \
+            CASE WHEN left(o.shipping_address, 1) = '{{' THEN concat_ws(' ', o.shipping_address::JSONB->>'firstname', o.shipping_address::JSONB->>'lastname') \
+                ELSE '' END AS name FROM {table} d JOIN sales_orders o ON o.entity_id = d.order_id) f \
+         WHERE ($1 = '' OR f.entity_id::TEXT = $1 OR f.order_id::TEXT = $1 OR strpos(lower(f.customer_email || ' ' || f.name || ' ' || f.tracks), lower($1)) > 0) \
+         AND ($2 = '' OR f.created_at >= unixepoch(NULLIF($2, ''))) AND ($3 = '' OR f.created_at < unixepoch(NULLIF($3, '')) + 86400)"
+    );
+    let (since, until) = (l.from.as_deref().unwrap_or_default(), l.to.as_deref().unwrap_or_default());
+    type Row = (i64, i64, i64, Option<i64>, String, String, String, String, i64);
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT f.entity_id, f.order_id, f.created_at, f.total, f.tracks, f.customer_email, f.order_currency_code, f.name, \
+         COALESCE((SELECT SUM(i.qty)::BIGINT FROM sales_document_items i WHERE i.kind = '{kind}' AND i.document_id = f.entity_id), 0) \
+         {from} ORDER BY f.entity_id DESC LIMIT $4 OFFSET $5"
+    )))
+    .bind(q)
+    .bind(since)
+    .bind(until)
+    .bind(l.size())
+    .bind(l.offset())
+    .fetch_all(pool()?)
+    .await?;
+    let (total,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) {from}")))
+        .bind(q)
+        .bind(since)
+        .bind(until)
+        .fetch_one(pool()?)
+        .await?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|r| json!({
+            "id": r.0, "order_id": r.1, "created_at": r.2, "grand_total": r.3.map(money),
+            "tracks": serde_json::from_str::<Value>(&r.4).unwrap_or_default(),
+            "customer_email": if emails::is_placeholder(&r.5) { "" } else { r.5.as_str() },
+            "order_currency_code": r.6, "customer": r.7, "qty": r.8,
+        }))
+        .collect();
+    Ok(Json(json!({ "items": items, "total": total })))
 }
 
 /// GET /admin/orders/{id}/documents - its invoices, shipments and credit memos.

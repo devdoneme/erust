@@ -7,7 +7,7 @@ import { ACL, del, get, may, message as text, upload } from '../../api';
 import { addWaiting } from '../../pictures';
 import { ENTITIES, finished, inVietnamese, type Operation } from '../../operations';
 
-const NEEDS: Record<string, string | undefined> = { customers: ACL.customers, stock: ACL.stock, tax_rates: ACL.tax };
+const NEEDS: Record<string, string | undefined> = { customers: ACL.customers, stock: ACL.stock, tax_rates: ACL.tax, table_rates: ACL.tableRates };
 export const allowed = Object.keys(ENTITIES).filter((e) => !NEEDS[e] || may(NEEDS[e]));
 export const exported = (entity: string) => `/admin/api/v1/admin/system/export/${entity}`;
 
@@ -16,6 +16,7 @@ const COLUMNS: Record<string, { all: string; note: string }> = {
     customers: { all: 'email, firstname, lastname, telephone, group', note: 'Tìm theo email. Khách mới chưa có mật khẩu, họ tự đặt bằng “Quên mật khẩu”.' },
     stock: { all: 'sku, location, qty, safety_stock', note: 'Tìm theo sku và mã kho. qty là số thực có trong kho, được ghi lại như một lần kiểm kho.' },
     tax_rates: { all: 'Code, Country, State, Zip/Post Code, Rate, Zip/Post is Range, Range From, Range To', note: 'Đúng mẫu của Magento. State là mã bang (CA), * là mọi nơi. Mã bưu chính có thể là 90210, 902* hoặc một dải số.' },
+    table_rates: { all: 'Country, Region/State, Zip/Postal Code, Order Subtotal (and above), Shipping Price', note: 'Đúng mẫu của Magento, trừ Region/State chỉ nhận *. Mã bưu chính có thể là 70000 hoặc 70*. Dòng trùng nơi và mức tiền hàng thì đổi phí.' },
 };
 
 /** Pictures a CSV file can name. */

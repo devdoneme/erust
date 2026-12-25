@@ -6,18 +6,19 @@ use std::path::PathBuf;
 use larust_support::orm::{pool, sqlx};
 
 use super::operations::{self, Outcome, Task};
-use super::{csv, media, stock, tax, ApiError, ApiResult};
+use super::{csv, media, methods, stock, tax, ApiError, ApiResult};
 use crate::controllers::feed_controller::COUNTRIES;
 
 type Tx = sqlx::Transaction<'static, sqlx::Any>;
 
-pub const ENTITIES: [&str; 4] = ["products", "customers", "stock", "tax_rates"];
+pub const ENTITIES: [&str; 5] = ["products", "customers", "stock", "tax_rates", "table_rates"];
 
 const PRODUCTS: &[&str] = &["sku", "product_type", "name", "price", "qty", "product_online", "base_image", "additional_images"];
 const CUSTOMERS: &[&str] = &["email", "firstname", "lastname", "telephone", "group"];
 const STOCK: &[&str] = &["sku", "location", "qty", "safety_stock"];
 const TAX_RATES: &[&str] =
     &["Code", "Country", "State", "Zip/Post Code", "Rate", "Zip/Post is Range", "Range From", "Range To"];
+const TABLE_RATES: &[&str] = &["Country", "Region/State", "Zip/Postal Code", "Order Subtotal (and above)", "Shipping Price"];
 
 /// The resource that is needed besides that for importing or exporting.
 pub fn resource(entity: &str) -> ApiResult<Option<&'static str>> {
@@ -26,7 +27,8 @@ pub fn resource(entity: &str) -> ApiResult<Option<&'static str>> {
         "customers" => Ok(Some("Magento_Customer::manage")),
         "stock" => Ok(Some("Erust_Pos::stock")),
         "tax_rates" => Ok(Some("Magento_Tax::manage_tax")),
-        _ => Err(ApiError::bad_request("entity must be products, customers, stock or tax_rates.")),
+        "table_rates" => Ok(Some("Magento_Shipping::config_shipping")),
+        _ => Err(ApiError::bad_request("entity must be products, customers, stock, tax_rates or table_rates.")),
     }
 }
 
@@ -87,6 +89,18 @@ pub async fn export(entity: &str) -> ApiResult<(String, i64)> {
             .await?;
             for (sku, place, qty, safety) in rows {
                 add(&[sku, place, qty.to_string(), safety.to_string()]);
+            }
+        }
+        "table_rates" => {
+            add(&TABLE_RATES.map_strings());
+            let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
+                "SELECT country_id::TEXT, postcode::TEXT, min_subtotal_cents, price_cents FROM shipping_tablerates \
+                 ORDER BY country_id, postcode, min_subtotal_cents",
+            )
+            .fetch_all(pool()?)
+            .await?;
+            for (country, postcode, from, price) in rows {
+                add(&[country, "*".into(), postcode, percent(from), percent(price)]);
             }
         }
         _ => {
@@ -156,7 +170,11 @@ fn read(text: &str, known: &[&str], key: &[&str], errors: &mut Vec<String>) -> R
         }
         let record = Record { line, values: header.iter().cloned().zip(values).collect() };
         // Rates may share a country; they differ by the rest of the place.
-        let place: &[&str] = if known == TAX_RATES { &["Country", "State", "Zip/Post Code", "Range From", "Range To"] } else { key };
+        let place: &[&str] = match known {
+            _ if known == TAX_RATES => &["Country", "State", "Zip/Post Code", "Range From", "Range To"],
+            _ if known == TABLE_RATES => &["Country", "Zip/Postal Code", "Order Subtotal (and above)"],
+            _ => key,
+        };
         let whole: Vec<&str> = place.iter().map(|k| record.get(k).unwrap_or("*")).collect();
         let whole = whole.join("\0");
         let name: Vec<String> = key.iter().map(|k| record.get(k).unwrap_or_default().to_string()).collect();
@@ -180,6 +198,7 @@ pub async fn import(entity: &str, text: &str, check_only: bool, username: &str) 
         "products" => (PRODUCTS, &["sku"]),
         "customers" => (CUSTOMERS, &["email"]),
         "stock" => (STOCK, &["sku", "location"]),
+        "table_rates" => (TABLE_RATES, &["Country"]),
         _ => (TAX_RATES, &["Country"]),
     };
     let mut done = Outcome::default();
@@ -196,6 +215,7 @@ pub async fn import(entity: &str, text: &str, check_only: bool, username: &str) 
         "products" => products(&mut tx, &records, &mut done, &mut changed, &mut pictures).await?,
         "customers" => customers(&mut tx, &records, &mut done).await?,
         "stock" => levels(&mut tx, &records, &mut done, username).await?,
+        "table_rates" => table_rates(&mut tx, &records, &mut done).await?,
         _ => tax_rates(&mut tx, &records, &mut done).await?,
     }
     if check_only || !done.errors.is_empty() {
@@ -499,6 +519,31 @@ async fn tax_rates(tx: &mut Tx, records: &[Record], done: &mut Outcome) -> ApiRe
             continue;
         };
         if tax::save(tx, &place, ppm).await? { done.created += 1 } else { done.updated += 1 }
+    }
+    Ok(())
+}
+
+async fn table_rates(tx: &mut Tx, records: &[Record], done: &mut Outcome) -> ApiResult<()> {
+    for r in records {
+        let mut wrong = |what: &str| done.errors.push(format!("Line {}: {what}", r.line));
+        if !matches!(r.get("Region/State"), None | Some("*")) {
+            wrong("shipping prices are not by state, use postcodes");
+            continue;
+        }
+        let place = match methods::TablePlace::read(r.get("Country").unwrap_or_default(), r.get("Zip/Postal Code").unwrap_or_default()) {
+            Ok(place) => place,
+            Err(error) => {
+                wrong(error);
+                continue;
+            }
+        };
+        let amount = |name: &str| r.get(name).and_then(|v| v.parse::<f64>().ok()).filter(|v| (0.0..=1_000_000_000.0).contains(v)).map(|v| (v * 100.0).round() as i64);
+        let from = if r.get("Order Subtotal (and above)").is_none() { Some(0) } else { amount("Order Subtotal (and above)") };
+        let (Some(from), Some(price)) = (from, amount("Shipping Price")) else {
+            wrong("the order subtotal and the shipping price must be amounts");
+            continue;
+        };
+        if methods::save_table_rate(tx, &place, from, price).await? { done.created += 1 } else { done.updated += 1 }
     }
     Ok(())
 }

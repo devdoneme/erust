@@ -132,6 +132,19 @@ async fn groups_methods_and_customer_graphql() {
     api.ok("PUT", &move_to, ADMIN, json!({ "group_id": vip })).await;
     assert_eq!(api.gql(&token, subtotal).await["data"]["cart"]["prices"]["subtotal"]["value"], 95.0);
 
+    // --- groups are renamed and deleted ---
+    let group = |id: &Value| format!("/V1/customerGroups/{id}");
+    api.ok("PUT", &group(&vip), ADMIN, json!({ "group": { "code": "Khách quý" } })).await;
+    assert_eq!(api.call("PUT", &group(&json!(0)), ADMIN, json!({ "group": { "code": "x" } })).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api.call("PUT", &group(&vip), ADMIN, json!({ "group": { "code": "wholesale" } })).await.0, BAD, "taken");
+    assert_eq!(api.call("DELETE", &group(&json!(1)), ADMIN, json!({})).await.0, BAD);
+    assert_eq!(api.call("DELETE", &group(&json!(2)), ADMIN, json!({})).await.0, BAD, "a rule is for it");
+    let groups = api.ok("GET", "/V1/customerGroups/search", ADMIN, json!({})).await;
+    let quy = groups["items"].as_array().unwrap().iter().find(|g| g["id"] == vip).unwrap().clone();
+    assert_eq!((&quy["code"], &quy["customers"]), (&json!("Khách quý"), &json!(1)));
+    api.ok("DELETE", &group(&vip), ADMIN, json!({})).await;
+    assert_eq!(api.ok("GET", "/V1/customers/me", &token, json!({})).await["group_id"], 1, "moved to General");
+
     // --- shipping methods ---
     let rates = |rows: Value| json!({ "rates": rows });
     let rate = |country: &str, min: f64, price: f64| json!({ "country_id": country, "postcode": "*", "min_subtotal": min, "price": price });
@@ -146,6 +159,15 @@ async fn groups_methods_and_customer_graphql() {
     assert_eq!(offered.as_array().unwrap().len(), 2, "not enough for free shipping: {offered}");
     assert_eq!(offered[1]["amount"], 20.0);
     assert_eq!(api.ok("POST", &path, "", estimate("VN")).await[1]["amount"], 9.0);
+    // A part of a postcode is nearer than the whole country, and the longer part nearer still.
+    let near = |postcode: &str, price: f64| json!({ "country_id": "VN", "postcode": postcode, "min_subtotal": 0.0, "price": price });
+    let all = [rate("*", 0.0, 20.0), rate("VN", 0.0, 9.0), rate("VN", 150.0, 3.0)];
+    api.ok("PUT", "/V1/shipping/tablerates", ADMIN, rates(json!([all[0], all[1], all[2], near("7*", 5.0), near("700*", 4.0), near("70001", 1.0)]))).await;
+    for (postcode, price) in [("70001", 1.0), ("70002", 4.0), ("71000", 5.0), ("10000", 9.0)] {
+        let to = json!({ "address": { "country_id": "VN", "postcode": postcode } });
+        assert_eq!(api.ok("POST", &path, "", to).await[1]["amount"], price, "{postcode}");
+    }
+    api.ok("PUT", "/V1/shipping/tablerates", ADMIN, rates(json!(all))).await;
     let info = format!("{base}/shipping-information");
     assert_eq!(api.call("POST", &info, "", ship_to("VN", "freeshipping", "freeshipping")).await.0, BAD);
     let saved = api.ok("POST", &info, "", ship_to("VN", "tablerate", "bestway")).await;

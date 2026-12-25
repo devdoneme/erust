@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { ProLayout } from '@ant-design/pro-components';
 import {
-    BellOutlined, BgColorsOutlined, DashboardOutlined, LogoutOutlined, NotificationOutlined, ShopOutlined, ShoppingCartOutlined, TagsOutlined, TeamOutlined,
+    BarChartOutlined, BellOutlined, BgColorsOutlined, DashboardOutlined, LogoutOutlined, NotificationOutlined, ShopOutlined, ShoppingCartOutlined, TagsOutlined, TeamOutlined,
     ToolOutlined, UserOutlined,
 } from '@ant-design/icons';
 import { Badge, Dropdown, FloatButton, Result, Spin } from 'antd';
@@ -25,6 +25,12 @@ const Theme = lazy(() => import('./pages/Theme'));
 const Access = lazy(() => import('./pages/Access'));
 const Integrations = lazy(() => import('./pages/Integrations'));
 const Account = lazy(() => import('./pages/Account'));
+const Documents = lazy(() => import('./pages/Documents'));
+const Groups = lazy(() => import('./pages/Groups'));
+const Subscribers = lazy(() => import('./pages/Inbox').then((m) => ({ default: m.Subscribers })));
+const Messages = lazy(() => import('./pages/Inbox').then((m) => ({ default: m.Messages })));
+const Agreements = lazy(() => import('./pages/Agreements'));
+const TableRates = lazy(() => import('./pages/TableRates'));
 const Reviews = lazy(() => import('./pages/Reviews'));
 const Texts = lazy(() => import('./pages/Texts'));
 const Rewrites = lazy(() => import('./pages/Rewrites'));
@@ -38,6 +44,7 @@ const Operations = lazy(() => import('./pages/system/Operations'));
 const Schedules = lazy(() => import('./pages/system/Schedules'));
 const Caches = lazy(() => import('./pages/system/Tools').then((m) => ({ default: m.Caches })));
 const Indexes = lazy(() => import('./pages/system/Tools').then((m) => ({ default: m.Indexes })));
+const SalesReport = lazy(() => import('./pages/Report'));
 const Report = lazy(() => import('./pages/system/Report'));
 const ActionLog = lazy(() => import('./pages/system/ActionLog').then((m) => ({ default: m.ActionLog })));
 const Archives = lazy(() => import('./pages/system/ActionLog').then((m) => ({ default: m.Archives })));
@@ -52,11 +59,17 @@ const Synonyms = lazy(() => import('./pages/system/Other').then((m) => ({ defaul
 interface Screen { path: string; name: string; needs: string[]; page: ReactNode; icon?: ReactNode }
 interface Group { path: string; name: string; icon?: ReactNode; routes: (Group | Screen)[] }
 
+const report = (group: string, name: ComponentProps<typeof SalesReport>['name'], title: string, needs = ACL.reports): Screen =>
+    ({ path: `/reports/${group}/${name}`, name: title, needs: [needs], page: <SalesReport key={name} name={name} /> });
+
 /** The menu, in the groups Magento has. */
 const MENU: (Group | Screen)[] = [
     { path: '/', name: 'Tổng quan', icon: <DashboardOutlined />, needs: [], page: <Dashboard /> },
     { path: '/sales', name: 'Bán hàng', icon: <ShoppingCartOutlined />, routes: [
         { path: '/sales/orders', name: 'Đơn hàng', needs: [ACL.orders], page: <Orders /> },
+        { path: '/sales/invoices', name: 'Hóa đơn', needs: [ACL.invoices], page: <Documents key="invoices" kind="invoices" /> },
+        { path: '/sales/shipments', name: 'Giao hàng', needs: [ACL.shipments], page: <Documents key="shipments" kind="shipments" /> },
+        { path: '/sales/creditmemos', name: 'Hoàn tiền', needs: [ACL.creditmemos], page: <Documents key="creditmemos" kind="creditmemos" /> },
         { path: '/sales/pos', name: 'Bán tại quầy', needs: [ACL.sell], page: <Pos /> },
         { path: '/sales/channels', name: 'Kênh bán', needs: [ACL.channels], page: <Channels /> },
     ] },
@@ -65,10 +78,15 @@ const MENU: (Group | Screen)[] = [
         { path: '/catalog/categories', name: 'Danh mục', needs: [ACL.categories], page: <Categories /> },
         { path: '/catalog/stock', name: 'Tồn kho', needs: [ACL.stock], page: <Stock /> },
     ] },
-    { path: '/customers', name: 'Khách hàng', icon: <TeamOutlined />, needs: [ACL.customers], page: <Customers /> },
+    { path: '/customers', name: 'Khách hàng', icon: <TeamOutlined />, routes: [
+        { path: '/customers/all', name: 'Tất cả khách hàng', needs: [ACL.customers], page: <Customers /> },
+        { path: '/customers/groups', name: 'Nhóm khách hàng', needs: [ACL.groups], page: <Groups /> },
+        { path: '/customers/messages', name: 'Tin nhắn liên hệ', needs: [ACL.messages], page: <Messages /> },
+    ] },
     { path: '/marketing', name: 'Tiếp thị', icon: <NotificationOutlined />, routes: [
         { path: '/marketing/promotions', name: 'Khuyến mãi', needs: [ACL.cartRules, ACL.catalogRules], page: <Promotions /> },
         { path: '/marketing/reviews', name: 'Đánh giá', needs: [ACL.reviews], page: <Reviews /> },
+        { path: '/marketing/subscribers', name: 'Người nhận tin', needs: [ACL.subscribers], page: <Subscribers /> },
         { path: '/marketing/rewrites', name: 'Chuyển hướng địa chỉ', needs: [ACL.rewrites], page: <Rewrites /> },
         { path: '/marketing/synonyms', name: 'Từ đồng nghĩa', needs: [ACL.synonyms], page: <Synonyms /> },
     ] },
@@ -77,10 +95,40 @@ const MENU: (Group | Screen)[] = [
         { path: '/content/blocks', name: 'Khối nội dung', needs: [ACL.blocks], page: <Texts key="blocks" kind="blocks" /> },
         { path: '/content/themes', name: 'Giao diện', needs: [ACL.themes], page: <Themes /> },
     ] },
+    { path: '/reports', name: 'Báo cáo', icon: <BarChartOutlined />, routes: [
+        { path: '/reports/sales', name: 'Bán hàng', routes: [
+            report('sales', 'orders', 'Đơn hàng'),
+            report('sales', 'tax', 'Thuế'),
+            report('sales', 'invoiced', 'Hóa đơn'),
+            report('sales', 'shipping', 'Vận chuyển'),
+            report('sales', 'refunds', 'Hoàn tiền'),
+            report('sales', 'coupons', 'Mã giảm giá'),
+        ] },
+        { path: '/reports/products', name: 'Sản phẩm', routes: [
+            report('products', 'bestsellers', 'Bán chạy'),
+            report('products', 'low-stock', 'Sắp hết hàng', ACL.lowStock),
+            report('products', 'downloads', 'Lượt tải'),
+        ] },
+        { path: '/reports/customers', name: 'Khách hàng', routes: [
+            report('customers', 'customers', 'Theo khách hàng'),
+            report('customers', 'new-customers', 'Khách mới'),
+        ] },
+        { path: '/reports/marketing', name: 'Tiếp thị', routes: [
+            report('marketing', 'abandoned-carts', 'Giỏ hàng bỏ dở'),
+            report('marketing', 'cart-products', 'Sản phẩm trong giỏ'),
+            report('marketing', 'subscribers', 'Người nhận tin mới'),
+        ] },
+        { path: '/reports/reviews', name: 'Đánh giá', routes: [
+            report('reviews', 'reviews-products', 'Theo sản phẩm'),
+            report('reviews', 'reviews-customers', 'Theo khách'),
+        ] },
+    ] },
     { path: '/stores', name: 'Cửa hàng', icon: <ShopOutlined />, routes: [
         { path: '/stores/websites', name: 'Website và cửa hàng', needs: [ACL.stores], page: <Websites /> },
         { path: '/stores/settings', name: 'Cấu hình', needs: [ACL.config], page: <Settings /> },
         { path: '/stores/tax-rates', name: 'Thuế suất', needs: [ACL.tax], page: <TaxRates /> },
+        { path: '/stores/table-rates', name: 'Bảng phí vận chuyển', needs: [ACL.tableRates], page: <TableRates /> },
+        { path: '/stores/agreements', name: 'Điều khoản mua hàng', needs: [ACL.agreements], page: <Agreements /> },
         { path: '/stores/rates', name: 'Tỷ giá', needs: [ACL.rates], page: <Rates /> },
     ] },
     { path: '/system', name: 'Hệ thống', icon: <ToolOutlined />, routes: [
@@ -205,6 +253,7 @@ export function Shell() {
                             <Route path="/sales/orders/:id" element={<Order />} />
                             <Route path="/catalog/products/:id" element={<Product key={pathname} />} />
                             <Route path="/content/themes/:name" element={<Theme key={pathname} />} />
+                            <Route path="/customers" element={<Navigate to="/customers/all" replace />} />
                             <Route path="/account" element={<Account />} />
                             <Route path="*" element={<Missing />} />
                         </Routes>

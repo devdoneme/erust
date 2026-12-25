@@ -27,6 +27,7 @@ pub mod operations;
 pub mod pos;
 pub mod pos_desk;
 pub mod price_rules;
+pub mod reports;
 pub mod rewrites;
 pub mod sales_mail;
 pub mod search;

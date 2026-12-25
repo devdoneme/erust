@@ -8,7 +8,7 @@ export interface Operation {
 }
 
 export const ENTITIES: Record<string, string> = {
-    products: 'Sản phẩm', customers: 'Khách hàng', stock: 'Tồn kho', tax_rates: 'Thuế suất',
+    products: 'Sản phẩm', customers: 'Khách hàng', stock: 'Tồn kho', tax_rates: 'Thuế suất', table_rates: 'Bảng phí vận chuyển',
 };
 export const INDEXES: Record<string, string> = {
     rule_prices: 'Giá theo khuyến mãi', search_words: 'Từ khóa sản phẩm', meilisearch: 'Meilisearch', opensearch: 'OpenSearch',
@@ -45,7 +45,9 @@ const SAID: [RegExp, string][] = [
     [/there is no picture (.+)/, 'chưa tải lên ảnh $1'], [/a picture can have at most 10 MB/, 'ảnh lớn hơn 10 MB'], [/pictures must be JPEG, PNG, WebP or GIF/, 'ảnh phải là JPEG, PNG, WebP hoặc GIF'],
     [/unknown country/, 'mã nước không đúng'], [/unknown state/, 'mã bang không đúng'], [/the states of this country are not known, use postcodes/, 'nước này không chia thuế theo bang, hãy dùng mã bưu chính'],
     [/the postcode must be like 90210, 902\* or 90001-90099/, 'mã bưu chính phải có dạng 90210, 902* hoặc 90001-90099'], [/Range From and Range To must be numbers.*/, 'Range From và Range To phải là số, số nhỏ trước'],
-    [/^There is already a rate for this place\./, 'Nơi này đã có thuế suất.'], [/^Tax rate: /, ''],
+    [/^There is already a rate for this place\./, 'Nơi này đã có thuế suất.'], [/^T(ax|able) rate: /, ''], [/the postcode must be like 70000 or 70\*/, 'mã bưu chính phải có dạng 70000 hoặc 70*'],
+    [/shipping prices are not by state, use postcodes/, 'phí giao không chia theo bang, hãy dùng mã bưu chính'], [/the order subtotal and the shipping price must be amounts/, 'tiền hàng và phí giao phải là số tiền'],
+    [/^Price rules use this group: (.+)\.$/, 'Khuyến mãi đang dùng nhóm này: $1. Hãy sửa khuyến mãi trước.'], [/^Customer Group already exists\.$/, 'Đã có nhóm tên này.'],
     [/the rate must be a number from 0 to 100/, 'thuế suất phải từ 0 đến 100'], [/^Unknown column: (.+)\./, 'Cột không dùng được: $1.'], [/^The file is empty\./, 'File trống.'],
     [/^The file needs one (.+) column and no column twice\./, 'File phải có đúng một cột $1 và không có cột nào lặp lại.'],
     [/Interrupted: the server was stopped\./, 'Bị ngắt vì máy chủ dừng.'], [/^The same work is still running\..*/, 'Việc này đang chạy. Hãy đợi xong rồi thử lại.'],

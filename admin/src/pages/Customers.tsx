@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { type ActionType, ModalForm, PageContainer, ProFormText, ProTable } from '@ant-design/pro-components';
-import { App, Button, Select } from 'antd';
-import { ACL, get, may, message as text, money, post, put } from '../api';
+import { type ActionType, PageContainer, ProTable } from '@ant-design/pro-components';
+import { App, Select } from 'antd';
+import { useSearchParams } from 'react-router-dom';
+import { ACL, get, may, message as text, money, put } from '../api';
 
 interface Row { id: number; email: string; firstname: string; lastname: string; telephone?: string; group_id: number; orders: number; spent: number }
 interface Group { id: number; code: string }
@@ -10,6 +11,7 @@ export default function Customers() {
     const { message } = App.useApp();
     const table = useRef<ActionType>(null);
     const [groups, setGroups] = useState<Group[]>([]);
+    const [params] = useSearchParams();
     const load = () => get<{ items: Group[] }>('rest/customerGroups/search').then((g) => setGroups(g.items), (e) => message.error(text(e)));
     useEffect(() => { if (may(ACL.groups)) void load(); }, []);
     // 0 is for visitors who are not signed in.
@@ -17,22 +19,7 @@ export default function Customers() {
     return (
         <PageContainer title="Khách hàng">
             <ProTable<Row> actionRef={table} rowKey="id" scroll={{ x: 'max-content' }}
-                toolBarRender={() => (may(ACL.groups) ? [
-                    <ModalForm<{ code: string }> key="group" title="Thêm nhóm khách" width={400} trigger={<Button>Thêm nhóm khách</Button>} modalProps={{ destroyOnHidden: true }}
-                        onFinish={async ({ code }) => {
-                            try {
-                                await post('rest/customerGroups', { group: { code } });
-                                await load();
-                                message.success('Đã thêm nhóm');
-                                return true;
-                            } catch (e) {
-                                message.error(text(e));
-                                return false;
-                            }
-                        }}>
-                        <ProFormText name="code" label="Tên nhóm" rules={[{ required: true, max: 32 }]} />
-                    </ModalForm>,
-                ] : [])}
+                form={{ initialValues: { group_id: Number(params.get('group')) || undefined } }}
                 request={async ({ current, pageSize, q, group_id }) => {
                     const found = await get<{ items: Row[]; total: number }>('v1/admin/customers', { page: current, size: pageSize, q, group_id });
                     return { data: found.items, total: found.total, success: true };
