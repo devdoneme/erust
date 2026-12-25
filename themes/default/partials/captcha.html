@@ -1,0 +1,10 @@
+{# The letters of the form named in captcha_form, when the shop asks for them. #}
+{% if captcha and captcha[captcha_form] %}
+<div x-data>
+    <label class="block">{{ t("captcha.label") }}<input name="captcha" required maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" class="field w-full"></label>
+    <div class="mt-2 flex items-center gap-4">
+        <img x-ref="picture" src="/captcha/{{ captcha_form }}" width="220" height="70" alt="{{ t("captcha.picture") }}" class="rounded-box border border-line">
+        <button type="button" class="link text-sm" @click="$refs.picture.src = '/captcha/{{ captcha_form }}?new=' + Date.now()">{{ t("captcha.another") }}</button>
+    </div>
+</div>
+{% endif %}

@@ -24,6 +24,11 @@
   "gift": { "title": "Lời nhắn quà tặng", "sender": "Người tặng", "recipient": "Người nhận", "message": "Lời nhắn", "save": "Lưu lời nhắn", "saved": "Đã lưu lời nhắn." },
   "contact": { "title": "Liên hệ", "intro": "Gửi câu hỏi cho cửa hàng, chúng tôi sẽ trả lời qua email.", "name": "Họ và tên", "comment": "Nội dung", "send": "Gửi", "sent": "Đã gửi. Chúng tôi sẽ sớm trả lời bạn." },
   "forgot": { "title": "Quên mật khẩu?", "intro": "Nhập email của tài khoản, chúng tôi sẽ gửi liên kết để đặt mật khẩu mới.", "send": "Gửi liên kết", "back": "Quay lại đăng nhập", "sent": "Nếu có tài khoản với email này, bạn sẽ nhận được liên kết đặt lại mật khẩu.", "new": "Đặt mật khẩu mới", "save": "Lưu mật khẩu", "again": "Gửi lại liên kết", "done": "Đã đổi mật khẩu. Hãy đăng nhập lại." },
+  "captcha": {
+    "label": "Nhập các chữ trong hình",
+    "picture": "Hình có các chữ cần nhập",
+    "another": "Đổi hình khác"
+  },
   "errors": {
     "The product is not available in the requested quantity.": "Cửa hàng không còn đủ số lượng bạn chọn.",
     "Product * is not available in the requested quantity.": "Sản phẩm * không còn đủ số lượng bạn chọn.",
@@ -52,6 +57,7 @@
     "The product is in stock.": "Sản phẩm đang còn hàng.",
     "Sender, recipient and message are required.": "Vui lòng điền người tặng, người nhận và lời nhắn.",
     "A name, a valid email address and a comment are required.": "Vui lòng điền tên, email hợp lệ và nội dung.",
+    "Incorrect CAPTCHA.": "Chữ trong hình chưa đúng. Hãy nhập lại theo hình mới.",
     "The password token is expired or invalid.": "Liên kết đã hết hạn hoặc không đúng.",
     "A compare list can hold at most 100 products.": "Chỉ so sánh được tối đa 100 sản phẩm.",
     "The product that was requested doesn't exist.": "Sản phẩm này không còn bán."

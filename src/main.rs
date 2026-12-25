@@ -44,6 +44,24 @@ async fn main() -> Result<(), larust_core::AppError> {
         return Ok(());
     }
 
+    // admin:reset-two-factor <username> - when nobody else can sign in.
+    if command.as_deref() == Some("admin:reset-two-factor") {
+        erust::connect_database().await?;
+        let username = std::env::args().nth(2).unwrap_or_default();
+        match erust::services::admin::reset_two_factor(&username).await {
+            Ok(true) => println!("{username} signs in with the password alone now."),
+            Ok(false) => {
+                eprintln!("error: there is no admin {username:?}");
+                std::process::exit(1);
+            }
+            Err(error) => {
+                eprintln!("error: {}", error.1);
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+
     if command.as_deref() == Some("indexer:reindex") {
         erust::connect_database().await?;
         if let Err(error) = erust::services::price_rules::reindex(None).await {

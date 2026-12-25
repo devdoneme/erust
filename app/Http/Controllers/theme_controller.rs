@@ -116,7 +116,7 @@ pub(crate) async fn page(session: &Session, name: &str, mut context: Value) -> A
         "cart_count": cart_count(session).await?,
         "signed_in": session.get::<String>(CUSTOMER_KEY).await.ok().flatten().is_some(),
         "csrf_token": larust_http::csrf::token(session).await,
-        "notice": session.remove::<String>(NOTICE_KEY).await.ok().flatten(),
+        "notice": larust_http::session::take::<String>(session, NOTICE_KEY).await.ok().flatten(),
         "gifts": store.config("sales/gift_options/allow_order") == Some("1"),
     });
     let mut all = shared;

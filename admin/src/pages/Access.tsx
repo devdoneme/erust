@@ -6,7 +6,7 @@ import { Confirm, explained, OwnPassword, Resources, useResources } from '../acc
 
 interface User {
     id: number; username: string; firstname: string; lastname: string; email?: string; is_active: boolean; role_id: number; role: string;
-    locked_until?: number; last_login_at?: number; sessions: number; is_self: boolean;
+    locked_until?: number; last_login_at?: number; sessions: number; is_self: boolean; two_factor: boolean;
 }
 interface Role { id: number; name: string; resources: string[]; users: number }
 
@@ -63,6 +63,7 @@ function Users({ users, roles, reload, locked }: { locked: boolean; users: User[
                 { title: 'Email', render: (_, u) => u.email ?? '—' },
                 { title: 'Vai trò', dataIndex: 'role' },
                 { title: 'Trạng thái', render: (_, u) => (u.locked_until ? <Tag color="red">Tạm khóa đến {time(u.locked_until)}</Tag> : u.is_active ? <Tag color="green">Hoạt động</Tag> : <Tag>Đã tắt</Tag>) },
+                { title: 'Xác thực 2 lớp', render: (_, u) => (u.two_factor ? <Tag color="green">Đã bật</Tag> : <Tag>Chưa</Tag>) },
                 { title: 'Đăng nhập gần nhất', render: (_, u) => time(u.last_login_at) },
                 {
                     title: '', render: (_, u) => (
@@ -70,6 +71,13 @@ function Users({ users, roles, reload, locked }: { locked: boolean; users: User[
                             {form(u)}
                             {u.locked_until && <a onClick={() => act(`v1/admin/users/${u.id}/unlock`, 'Đã mở khóa')}>Mở khóa</a>}
                             {u.sessions > 0 && !u.is_self && <a onClick={() => act(`v1/admin/users/${u.id}/sign-out`, 'Đã đăng xuất tài khoản này ở mọi nơi')}>Đăng xuất</a>}
+                            {u.two_factor && !u.is_self && (
+                                <Confirm title={`Tắt xác thực 2 lớp của ${u.username}?`} okText="Tắt" danger trigger={<a>Tắt 2 lớp</a>} onConfirm={async (current_password) => {
+                                    await post(`v1/admin/users/${u.id}/reset-two-factor`, { current_password });
+                                    message.success('Đã tắt xác thực 2 lớp');
+                                    await reload();
+                                }}>Dùng khi người này mất điện thoại. Sau đó họ đăng nhập chỉ bằng mật khẩu, cho đến khi bật lại.</Confirm>
+                            )}
                             {!u.is_self && (
                                 <Confirm title={`Xóa tài khoản ${u.username}?`} okText="Xóa" danger trigger={<a>Xóa</a>} onConfirm={async (current_password) => {
                                     await del(`v1/admin/users/${u.id}`, { current_password });

@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::middleware::admin::{allowed, bearer, Caller};
 use crate::services::token::{digest, now};
-use crate::services::{acl, admin, oauth, store, ApiError, ApiResult};
+use crate::services::{acl, admin, oauth, store, totp, ApiError, ApiResult};
 
 const USERS: &str = "Magento_User::acl_users";
 const ROLES: &str = "Magento_User::acl_roles";
@@ -179,19 +179,19 @@ pub async fn delete_role(headers: HeaderMap, Path(id): Path<i64>, Json(body): Js
 /// GET /admin/users
 pub async fn users(headers: HeaderMap) -> ApiResult<Json<Value>> {
     let who = allowed(&headers, &[USERS]).await?;
-    type Row = (i64, String, String, String, Option<String>, i64, i64, String, i64, Option<i64>, i64, i64);
+    type Row = (i64, String, String, String, Option<String>, i64, i64, String, i64, Option<i64>, i64, i64, i64);
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT u.id, u.username, u.firstname, u.lastname, u.email, u.is_active, u.role_id, r.name, u.locked_until, u.last_login_at, u.created_at, \
-         (SELECT COUNT(*) FROM admin_tokens t WHERE t.admin_id = u.id AND t.expires_at > $1) \
-         FROM admin_users u JOIN admin_roles r ON r.id = u.role_id ORDER BY u.username",
+         (SELECT COUNT(*) FROM admin_tokens t WHERE t.admin_id = u.id AND t.expires_at > $1), \
+         (u.tfa_secret IS NOT NULL)::INT::BIGINT FROM admin_users u JOIN admin_roles r ON r.id = u.role_id ORDER BY u.username",
     )
     .bind(now())
     .fetch_all(pool()?)
     .await?;
-    Ok(Json(rows.into_iter().map(|(id, username, firstname, lastname, email, active, role_id, role, locked, login, created, sessions)| json!({
+    Ok(Json(rows.into_iter().map(|(id, username, firstname, lastname, email, active, role_id, role, locked, login, created, sessions, two_factor)| json!({
         "id": id, "username": username, "firstname": firstname, "lastname": lastname, "email": email, "is_active": active == 1,
         "role_id": role_id, "role": role, "locked_until": (locked > now()).then_some(locked), "last_login_at": login,
-        "created_at": created, "sessions": sessions, "is_self": id == own_id(&who),
+        "created_at": created, "sessions": sessions, "is_self": id == own_id(&who), "two_factor": two_factor == 1,
     })).collect()))
 }
 
@@ -269,19 +269,6 @@ async fn user_resources(id: i64) -> ApiResult<String> {
     row.map(|(r,)| r).ok_or_else(|| ApiError::not_found("This user no longer exists."))
 }
 
-/// Keeps the old password from being chosen again and ends the sessions
-/// opened with it, except the one of `keep`.
-async fn set_password(tx: &mut sqlx::Transaction<'static, sqlx::Any>, id: i64, hash: &str, keep: &str) -> ApiResult<()> {
-    for (sql, text) in [
-        ("INSERT INTO admin_passwords (admin_id, password_hash) SELECT id, password_hash FROM admin_users WHERE id = $1 AND $2::TEXT IS NOT NULL", ""),
-        ("UPDATE admin_users SET password_hash = $2, failures = 0, locked_until = 0 WHERE id = $1", hash),
-        ("DELETE FROM admin_tokens WHERE admin_id = $1 AND token_hash <> $2", keep),
-    ] {
-        sqlx::query(sql).bind(id).bind(text).execute(&mut **tx).await?;
-    }
-    Ok(())
-}
-
 pub async fn update_user(headers: HeaderMap, Path(id): Path<i64>, Json(mut user): Json<User>) -> ApiResult<Json<bool>> {
     let who = trusted(&headers, USERS, user.current_password.take()).await?;
     no_more_than_own(&who, &user_resources(id).await?)?;
@@ -310,7 +297,7 @@ pub async fn update_user(headers: HeaderMap, Path(id): Path<i64>, Json(mut user)
     .await
     .map_err(|e| name_taken(e, USER_TAKEN))?;
     if let Some(hash) = hash {
-        set_password(&mut tx, id, &hash, &digest(bearer(&headers))).await?;
+        admin::set_password(&mut tx, id, &hash, &digest(bearer(&headers))).await?;
     }
     if !user.is_active {
         sqlx::query("DELETE FROM admin_tokens WHERE admin_id = $1").bind(id).execute(&mut *tx).await?;
@@ -336,6 +323,12 @@ pub async fn unlock(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<b
     on_user(&headers, id, "UPDATE admin_users SET failures = 0, locked_until = 0 WHERE id = $1").await
 }
 
+/// POST /admin/users/{id}/reset-two-factor - the phone is lost.
+pub async fn reset_two_factor(headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<Confirmation>) -> ApiResult<Json<bool>> {
+    trusted(&headers, USERS, body.current_password).await?;
+    on_user(&headers, id, "UPDATE admin_users SET tfa_secret = NULL, tfa_new_secret = NULL WHERE id = $1").await
+}
+
 /// POST /admin/users/{id}/sign-out - everywhere (Magento's "Force Sign-In").
 pub async fn sign_out(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
     on_user(&headers, id, "DELETE FROM admin_tokens WHERE admin_id = $1").await
@@ -359,13 +352,14 @@ async fn myself(headers: &HeaderMap) -> ApiResult<admin::Account> {
 
 pub async fn account(headers: HeaderMap) -> ApiResult<Json<Value>> {
     let me = myself(&headers).await?;
-    let (firstname, lastname, email, role): (String, String, Option<String>, String) = sqlx::query_as(
-        "SELECT u.firstname, u.lastname, u.email, r.name FROM admin_users u JOIN admin_roles r ON r.id = u.role_id WHERE u.id = $1",
+    let (firstname, lastname, email, role, two_factor): (String, String, Option<String>, String, i64) = sqlx::query_as(
+        "SELECT u.firstname, u.lastname, u.email, r.name, (u.tfa_secret IS NOT NULL)::INT::BIGINT FROM admin_users u JOIN admin_roles r ON r.id = u.role_id WHERE u.id = $1",
     )
     .bind(me.id)
     .fetch_one(pool()?)
     .await?;
-    Ok(Json(json!({ "username": me.username, "firstname": firstname, "lastname": lastname, "email": email, "role": role })))
+    Ok(Json(json!({ "username": me.username, "firstname": firstname, "lastname": lastname, "email": email, "role": role,
+        "two_factor": two_factor == 1, "two_factor_forced": admin::is_forced().await? })))
 }
 
 #[derive(Deserialize)]
@@ -398,9 +392,62 @@ pub async fn save_account(headers: HeaderMap, Json(p): Json<Profile>) -> ApiResu
         .await
         .map_err(|e| name_taken(e, USER_TAKEN))?;
     if let Some(hash) = hash {
-        set_password(&mut tx, me.id, &hash, &digest(bearer(&headers))).await?;
+        admin::set_password(&mut tx, me.id, &hash, &digest(bearer(&headers))).await?;
     }
     tx.commit().await?;
+    Ok(Json(true))
+}
+
+/// POST /admin/account/two-factor - a new secret for the app. It counts once
+/// a code has shown that the app has it.
+pub async fn new_two_factor(headers: HeaderMap, Json(body): Json<Confirmation>) -> ApiResult<Json<Value>> {
+    let me = myself(&headers).await?;
+    admin::confirm(&me, body.current_password.unwrap_or_default()).await?;
+    let secret = totp::secret();
+    let changed = sqlx::query("UPDATE admin_users SET tfa_new_secret = $1 WHERE id = $2 AND tfa_secret IS NULL")
+        .bind(&secret)
+        .bind(me.id)
+        .execute(pool()?)
+        .await?;
+    if changed.rows_affected() == 0 {
+        return Err(bad("Two-factor authentication is on already."));
+    }
+    let store = store::current().await?;
+    let shop = store.config("general/store_information/name").unwrap_or("erust");
+    Ok(Json(json!({ "secret": secret, "picture": totp::picture(&secret, &me.username, shop) })))
+}
+
+#[derive(Deserialize)]
+pub struct Code {
+    code: String,
+    current_password: Option<String>,
+}
+
+const WRONG_CODE: &str = "The code is not right. Check the time on your phone and enter a new one.";
+
+/// PUT /admin/account/two-factor
+pub async fn save_two_factor(headers: HeaderMap, Json(body): Json<Code>) -> ApiResult<Json<bool>> {
+    let me = myself(&headers).await?;
+    let (secret,): (Option<String>,) =
+        sqlx::query_as("SELECT tfa_new_secret FROM admin_users WHERE id = $1").bind(me.id).fetch_one(pool()?).await?;
+    let secret = secret.ok_or_else(|| bad("Start setting up two-factor authentication again."))?;
+    if !admin::set_up(me.id, &secret, &body.code, &digest(bearer(&headers))).await? {
+        return Err(bad(WRONG_CODE));
+    }
+    Ok(Json(true))
+}
+
+/// DELETE /admin/account/two-factor - with the password and a code.
+pub async fn delete_two_factor(headers: HeaderMap, Json(body): Json<Code>) -> ApiResult<Json<bool>> {
+    let me = myself(&headers).await?;
+    if admin::is_forced().await? {
+        return Err(bad("This shop requires two-factor authentication."));
+    }
+    admin::confirm(&me, body.current_password.unwrap_or_default()).await?;
+    if !admin::check_code(me.id, &body.code).await? {
+        return Err(bad(WRONG_CODE));
+    }
+    admin::reset_two_factor(&me.username).await?;
     Ok(Json(true))
 }
 

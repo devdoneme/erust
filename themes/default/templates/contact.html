@@ -11,6 +11,7 @@
         <label class="block">{{ t("form.email") }}<input type="email" name="email" value="{{ form.email }}" required autocomplete="email" class="field w-full"></label>
         <label class="block">{{ t("form.telephone") }} ({{ t("form.optional") }})<input type="tel" name="telephone" value="{{ form.telephone }}" maxlength="50" autocomplete="tel" class="field w-full"></label>
         <label class="block">{{ t("contact.comment") }}<textarea name="comment" rows="6" maxlength="2000" required class="field w-full">{{ form.comment }}</textarea></label>
+        {% set captcha_form = "contact_us" %}{% include "partials/captcha.html" %}
         <button class="button">{{ t("contact.send") }}</button>
     </form>
 </div>

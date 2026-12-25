@@ -8,6 +8,7 @@
     <form method="post" action="/account/forgot" class="space-y-4">
         {% include "partials/csrf.html" %}
         <label class="block">{{ t("form.email") }}<input type="email" name="email" value="{{ form.email }}" required autocomplete="email" class="field w-full"></label>
+        {% set captcha_form = "user_forgotpassword" %}{% include "partials/captcha.html" %}
         <button class="button w-full">{{ t("forgot.send") }}</button>
     </form>
     <a href="/account" class="link mt-4 inline-block text-sm">{{ t("forgot.back") }}</a>

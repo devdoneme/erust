@@ -9,6 +9,7 @@
             {% include "partials/csrf.html" %}
             <label class="block">{{ t("form.email") }}<input type="email" name="email" value="{{ '' if form.register else form.email }}" required autocomplete="email" class="field w-full"></label>
             <label class="block">{{ t("form.password") }}<input type="password" name="password" required autocomplete="current-password" class="field w-full"></label>
+            {% set captcha_form = "user_login" %}{% include "partials/captcha.html" %}
             <button class="button w-full">{{ t("account.signin") }}</button>
             <a href="/account/forgot" class="link inline-block text-sm">{{ t("forgot.title") }}</a>
         </form>
@@ -21,6 +22,7 @@
             </div>
             <label class="block">{{ t("form.email") }}<input type="email" name="email" value="{{ form.email if form.register }}" required autocomplete="email" class="field w-full"></label>
             <label class="block">{{ t("form.new_password") }}<input type="password" name="password" required minlength="8" autocomplete="new-password" class="field w-full"></label>
+            {% set captcha_form = "user_create" %}{% include "partials/captcha.html" %}
             <button class="button w-full">{{ t("account.register") }}</button>
         </form>
     </div>

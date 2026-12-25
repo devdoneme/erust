@@ -1,0 +1,21 @@
+@extends('layouts.admin')
+
+@section('content')
+    <main>
+        <h1>Quên mật khẩu</h1>
+        @if(!error.is_empty())
+            <p class="error" role="alert">{{ error }}</p>
+        @endif
+        <form method="post" action="/admin/forgot">
+            @csrf
+            <label>Email của tài khoản <input type="email" name="email" value="{{ email }}" autocomplete="email" required autofocus></label>
+            @if(captcha)
+                <label>Nhập các chữ trong hình <input name="captcha" required maxlength="10" autocomplete="off" spellcheck="false"></label>
+                <p class="letters"><img id="letters" src="/captcha/backend_forgotpassword" width="220" height="70" alt="Hình có các chữ cần nhập">
+                <a href="#" onclick="document.getElementById('letters').src='/captcha/backend_forgotpassword?new='+Date.now();return false">Đổi hình</a></p>
+            @endif
+            <button>Gửi liên kết</button>
+        </form>
+        <p class="more"><a href="/admin/login">Về trang đăng nhập</a></p>
+    </main>
+@endsection

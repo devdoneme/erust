@@ -3,6 +3,7 @@ use larust_support::orm::{pool, sqlx};
 
 pub const CRITICAL: i64 = 1;
 pub const MAJOR: i64 = 2;
+pub const MINOR: i64 = 3;
 
 /// Adds a notice, or counts on when the same one is still unread. A failure is
 /// only logged: a notice is never worth failing the work for.

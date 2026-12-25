@@ -389,7 +389,13 @@ Under **Hệ thống**, `/admin/system/permissions` manages admin accounts and r
 
 An integration signs its requests with OAuth 1.0a (HMAC-SHA256), as with Magento, so existing clients work with new keys. With a callback URL, activating it posts the keys there, and it fetches its token from `/oauth/token/request` and `/oauth/token/access` within five minutes. The access token alone is accepted as a bearer token only with `oauth/consumer/enable_integration_as_bearer`. OAuth needs the secrets themselves, so they are in the `integrations` table as they are: protect the database and its backups.
 
-Not here yet: password reset by email and password expiry for admin accounts, and two-factor sign-in.
+**Two-factor sign-in** (Magento_TwoFactorAuth, authenticator apps only): each account turns it on under **Tài khoản của tôi**; the setting "Bắt buộc xác thực 2 lớp" (`twofactorauth/general/force`) makes everybody set it up at the next sign-in. It is off by default, unlike Magento. A code is good once, and wrong codes count towards the lockout. With it on, `POST /V1/integration/admin/token` and `/V1/tfa/provider/google/authenticate` need the code as `otp`. For a lost phone, another admin turns it off in the list of accounts, or `cargo run -- admin:reset-two-factor <name>` does. The secrets are in `admin_users` as they are, so protect backups of the database.
+
+**Forgotten admin password**: `/admin/forgot` mails a link that works once, for two hours. It needs an email on the account; those made on the command line have none until it is entered.
+
+**Captcha** (Magento_Captcha): pictures drawn by erust, on by default for forgotten passwords and after three failed sign-ins, in the shop and the admin; registration and contact can be added in the settings (`customer/captcha/*`, `admin/captcha/*`). There is no spoken version, and the REST API does not ask for it. Failures are also counted by address: behind a proxy that is the proxy's.
+
+Not here yet: password expiry for admin accounts, and security keys, Duo and Authy as a second step.
 
 ## Themes
 
@@ -450,7 +456,8 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | Shopee, TikTok Shop, Lazada (erust's own) | stock, prices and orders (above); not yet tried with the real ones |
 | Point of sale (erust's own) | registers, sessions, sales, returns, discounts, parked sales, customers, stock per shop, reports (above) |
 | Inventory (MSI) | partial: places, reservations, safety stock (above); the web sells from one place |
-| Swatches, Weee, Msrp, Vault, Persistent, Multishipping, Captcha, TwoFactorAuth, LoginAsCustomer, videos in the gallery, async/bulk REST API | not started |
+| Captcha, TwoFactorAuth | partial: built-in pictures; authenticator apps only |
+| Swatches, Weee, Msrp, Vault, Persistent, Multishipping, LoginAsCustomer, videos in the gallery, async/bulk REST API | not started |
 | Adobe Commerce modules (Rma, Reward, GiftCard, Staging, ...) | not started |
 | Review | partial: one rating of 1 to 5, by customers only, approval in the admin |
 | Wishlist | partial: one list, no sharing; erust paths |

@@ -5,7 +5,9 @@ import { useSearchParams } from 'react-router-dom';
 import { get, message as text, put } from '../api';
 
 interface Setting { scope: string; scope_id: number; path: string; value: string }
-interface Field { path: string; label: string; kind: 'text' | 'amount' | 'switch'; hint?: string; everywhere?: boolean }
+interface Field { path: string; label: string; kind: 'text' | 'amount' | 'switch'; hint?: string; everywhere?: boolean; options?: { value: string; label: string }[]; several?: boolean }
+
+const MODES = [{ value: 'after_fail', label: 'Sau vài lần đăng nhập sai' }, { value: 'always', label: 'Luôn luôn' }];
 
 const GROUPS: { title: string; fields: Field[] }[] = [
     { title: 'Cửa hàng', fields: [
@@ -37,6 +39,26 @@ const GROUPS: { title: string; fields: Field[] }[] = [
         { path: 'oauth/access_token_lifetime/admin', label: 'Phiên đăng nhập admin (giờ)', kind: 'amount', hint: 'Mặc định 4', everywhere: true },
         { path: 'oauth/consumer/enable_integration_as_bearer', label: 'Tích hợp dùng Bearer token', kind: 'switch', hint: 'Cho phép gọi API chỉ bằng access token, không cần chữ ký OAuth. Kém an toàn hơn', everywhere: true },
     ] },
+    { title: 'Xác thực 2 lớp và captcha khi vào admin', fields: [
+        { path: 'twofactorauth/general/force', label: 'Bắt buộc xác thực 2 lớp', kind: 'switch', hint: 'Ai chưa bật sẽ phải cài ứng dụng ở lần đăng nhập sau', everywhere: true },
+        { path: 'admin/captcha/enable', label: 'Captcha', kind: 'switch', hint: 'Mặc định bật', everywhere: true },
+        { path: 'admin/captcha/forms', label: 'Hiện ở', kind: 'text', several: true, options: [{ value: 'backend_login', label: 'Đăng nhập' }, { value: 'backend_forgotpassword', label: 'Quên mật khẩu' }], everywhere: true },
+        { path: 'admin/captcha/mode', label: 'Khi đăng nhập, hiện', kind: 'text', options: MODES, everywhere: true },
+        { path: 'admin/captcha/failed_attempts_login', label: 'Số lần sai của một tài khoản', kind: 'amount', hint: 'Mặc định 3', everywhere: true },
+        { path: 'admin/captcha/failed_attempts_ip', label: 'Số lần sai từ một địa chỉ IP', kind: 'amount', hint: 'Mặc định 1000', everywhere: true },
+        { path: 'admin/captcha/timeout', label: 'Hình có hiệu lực (phút)', kind: 'amount', hint: 'Mặc định 7', everywhere: true },
+    ] },
+    { title: 'Captcha cho khách', fields: [
+        { path: 'customer/captcha/enable', label: 'Captcha', kind: 'switch', hint: 'Mặc định bật' },
+        { path: 'customer/captcha/forms', label: 'Hiện ở', kind: 'text', several: true, options: [
+            { value: 'user_login', label: 'Đăng nhập' }, { value: 'user_create', label: 'Đăng ký' },
+            { value: 'user_forgotpassword', label: 'Quên mật khẩu' }, { value: 'contact_us', label: 'Liên hệ' },
+        ], hint: 'Mặc định: đăng nhập và quên mật khẩu' },
+        { path: 'customer/captcha/mode', label: 'Khi đăng nhập, hiện', kind: 'text', options: MODES },
+        { path: 'customer/captcha/failed_attempts_login', label: 'Số lần sai của một tài khoản', kind: 'amount', hint: 'Mặc định 3' },
+        { path: 'customer/captcha/failed_attempts_ip', label: 'Số lần sai từ một địa chỉ IP', kind: 'amount', hint: 'Mặc định 1000' },
+        { path: 'customer/captcha/timeout', label: 'Hình có hiệu lực (phút)', kind: 'amount', hint: 'Mặc định 7' },
+    ] },
     { title: 'Email và khác', fields: [
         { path: 'sales_email/invoice/enabled', label: 'Email hóa đơn', kind: 'switch' },
         { path: 'sales_email/shipment/enabled', label: 'Email giao hàng', kind: 'switch' },
@@ -47,7 +69,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
         { path: 'catalog/price/scope', label: 'Giá riêng theo website', kind: 'switch', everywhere: true },
     ] },
 ];
-type Values = Record<string, string | number | null | undefined>;
+type Values = Record<string, string | number | string[] | null | undefined>;
 
 export default function Settings() {
     const { message } = App.useApp();
@@ -75,6 +97,7 @@ export default function Settings() {
     const stored = (path: string) => all?.find((s) => s.scope === kind && s.scope_id === Number(id) && s.path === path)?.value;
     const shown = (f: Field) => {
         const value = stored(f.path);
+        if (f.several) return value?.split(',').map((v) => v.trim()) ?? [];
         return f.kind === 'amount' && value !== undefined ? Number(value) : value;
     };
     const groups = GROUPS.map((g) => ({ ...g, fields: g.fields.filter((f) => kind === 'default' || !f.everywhere) })).filter((g) => g.fields.length);
@@ -112,6 +135,7 @@ export default function Settings() {
                             {g.fields.map((f) => {
                                 const shared = { name: f.path, label: f.label, tooltip: f.hint, placeholder: unset, width: 'md' as const };
                                 if (f.kind === 'amount') return <ProFormDigit key={f.path} {...shared} min={0} />;
+                                if (f.options) return <ProFormSelect key={f.path} {...shared} options={f.options} mode={f.several ? 'multiple' : undefined} />;
                                 if (f.kind === 'switch') return <ProFormSelect key={f.path} {...shared} options={[{ value: '1', label: 'Bật' }, { value: '0', label: 'Tắt' }]} />;
                                 return <ProFormText key={f.path} {...shared} />;
                             })}

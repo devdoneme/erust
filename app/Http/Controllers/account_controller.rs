@@ -1,5 +1,6 @@
 //! Customer pages. The session holds an ordinary customer token, and
 //! registration and sign-in are the REST handlers.
+use larust_http::axum::extract::{Path, Query};
 use larust_http::axum::http::{header, HeaderMap};
 use larust_http::axum::response::{IntoResponse, Redirect, Response};
 use larust_http::axum::{Form, Json};
@@ -11,7 +12,7 @@ use serde::Deserialize;
 use crate::controllers::customer_controller as customer;
 use crate::controllers::storefront_controller::{cart_key, CUSTOMER_KEY as TOKEN_KEY};
 use crate::controllers::theme_controller as theme;
-use crate::services::{checkout, currency, downloads, store, ApiError, ApiResult};
+use crate::services::{captcha, checkout, currency, downloads, store, ApiError, ApiResult};
 
 /// Where to go after signing in.
 const NEXT_KEY: &str = "after_signin";
@@ -81,7 +82,23 @@ pub(crate) async fn claim_cart(session: &Session, customer: i64) -> ApiResult<()
 
 /// `form` is what was typed, without the passwords.
 async fn signin_view(session: &Session, error: String, form: Value) -> ApiResult<Response> {
-    theme::page(session, "signin", json!({ "error": error, "form": form })).await
+    let email = form["email"].as_str().unwrap_or_default();
+    let shown = json!({
+        captcha::LOGIN: captcha::show(session, captcha::LOGIN, email).await?,
+        captcha::CREATE: captcha::show(session, captcha::CREATE, "").await?,
+    });
+    theme::page(session, "signin", json!({ "error": error, "form": form, "captcha": shown })).await
+}
+
+#[derive(Deserialize)]
+pub struct Another {
+    new: Option<String>,
+}
+
+/// GET /captcha/{form} - the picture of the form's letters; `?new=` changes them.
+pub async fn captcha_picture(session: Session, Path(form): Path<String>, Query(q): Query<Another>) -> ApiResult<Response> {
+    let png = captcha::picture(&session, &form, q.new.is_some()).await?;
+    Ok(([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], png).into_response())
 }
 
 /// GET /account - the sign-in page until there is a valid token.
@@ -119,8 +136,12 @@ async fn sign_in(session: &Session, email: String, password: String) -> ApiResul
         .map_err(|_| ApiError::bad_request("Invalid sign-in."))?;
     let Json(token) = match customer::token(Json(credentials)).await {
         Ok(token) => token,
-        Err(error) => return signin_view(session, error.1, json!({ "email": email })).await,
+        Err(error) => {
+            captcha::failed(captcha::LOGIN, &email).await?;
+            return signin_view(session, error.1, json!({ "email": email })).await;
+        }
     };
+    captcha::succeeded(captcha::LOGIN, &email).await?;
     let failed = |_| ApiError::bad_request("Could not start the session.");
     // A new session id on sign-in defeats session fixation.
     session.cycle_id().await.map_err(failed)?;
@@ -139,9 +160,13 @@ async fn sign_in(session: &Session, email: String, password: String) -> ApiResul
 pub struct SignIn {
     email: String,
     password: String,
+    captcha: Option<String>,
 }
 
 pub async fn login(session: Session, Form(f): Form<SignIn>) -> ApiResult<Response> {
+    if let Err(error) = captcha::check(&session, captcha::LOGIN, &f.email, f.captcha.as_deref()).await {
+        return signin_view(&session, error.1, json!({ "email": f.email })).await;
+    }
     sign_in(&session, f.email, f.password).await
 }
 
@@ -151,10 +176,14 @@ pub struct Register {
     lastname: String,
     email: String,
     password: String,
+    captcha: Option<String>,
 }
 
 pub async fn register(session: Session, Form(f): Form<Register>) -> ApiResult<Response> {
     let form = json!({ "register": true, "email": f.email, "firstname": f.firstname, "lastname": f.lastname });
+    if let Err(error) = captcha::check(&session, captcha::CREATE, "", f.captcha.as_deref()).await {
+        return signin_view(&session, error.1, form).await;
+    }
     let body = serde_json::from_value(json!({
         "customer": { "email": f.email, "firstname": f.firstname, "lastname": f.lastname },
         "password": f.password,

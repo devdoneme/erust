@@ -15,6 +15,12 @@
         button { width: 100%; padding: .55rem; font: inherit; color: #fff; background: #1677ff; border: 0; border-radius: 6px; cursor: pointer; }
         button:hover { background: #0958d9; }
         .error { color: #cf1322; }
+        .notice { color: #237804; }
+        .more, .qr { text-align: center; }
+        .more { margin: 1rem 0 0; }
+        .letters { display: flex; align-items: center; gap: .75rem; }
+        code { overflow-wrap: anywhere; }
+        a { color: #0958d9; }
     </style>
 </head>
 <body>

@@ -2,6 +2,7 @@ pub mod acl;
 pub mod admin;
 pub mod audit;
 pub mod cache;
+pub mod captcha;
 pub mod catalog;
 pub mod channels;
 pub mod checkout;
@@ -36,5 +37,6 @@ pub mod store;
 pub mod tax;
 pub mod theme;
 pub mod token;
+pub mod totp;
 
 pub use error::{ApiError, ApiResult};

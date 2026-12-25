@@ -191,6 +191,7 @@ async fn shoppers_pages() {
     assert_eq!(number("SELECT COUNT(*) FROM contact_messages").await, 1);
 
     // --- a forgotten password ---
+    run("INSERT INTO core_config_data (scope, scope_id, path, value) VALUES ('default', 0, 'customer/captcha/enable', '0')").await;
     guest.get("/account/forgot").await;
     guest.done("/account/forgot", "email=nobody%40example.com", "/account").await;
     let same = guest.get("/account").await;

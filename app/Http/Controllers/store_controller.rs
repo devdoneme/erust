@@ -11,7 +11,7 @@ use larust_support::serde_json::{json, Value};
 use serde::Deserialize;
 
 use crate::middleware::admin::authorize;
-use crate::services::{currency, methods, opensearch, price_rules, store, ApiError, ApiResult};
+use crate::services::{captcha, currency, methods, opensearch, price_rules, store, ApiError, ApiResult};
 
 const STORES: &str = "Magento_Backend::store";
 const CONFIG: &str = "Magento_Config::config";
@@ -503,18 +503,27 @@ pub struct Setting {
 
 /// Prices, orders and rates are stored in the base currency, and one catalog
 /// index serves all websites, so these cannot differ between scopes.
-const GLOBAL_ONLY: [&str; 6] = [
+const GLOBAL_ONLY: [&str; 13] = [
     "currency/options/base", "catalog/price/scope", "admin/security/lockout_failures", "admin/security/lockout_threshold",
-    "oauth/access_token_lifetime/admin", crate::services::oauth::BEARER_SETTING,
+    "oauth/access_token_lifetime/admin", crate::services::oauth::BEARER_SETTING, "twofactorauth/general/force",
+    "admin/captcha/enable", "admin/captcha/forms", "admin/captcha/mode", "admin/captcha/timeout",
+    "admin/captcha/failed_attempts_login", "admin/captcha/failed_attempts_ip",
 ];
 
 fn valid_setting(path: &str, value: &str) -> bool {
     let amount = || value.parse::<f64>().is_ok_and(|v| (0.0..=1_000_000_000.0).contains(&v));
     match path {
         "catalog/price/scope" | "checkout/options/enable_agreements" | "sendfriend/email/enabled" | "sales/gift_options/allow_order"
+        | "customer/captcha/enable" | "admin/captcha/enable" | "twofactorauth/general/force"
         | "oauth/consumer/enable_integration_as_bearer" | "sales_email/invoice/enabled" | "sales_email/shipment/enabled" | "sales_email/creditmemo/enabled" => {
             value == "0" || value == "1"
         }
+        "customer/captcha/forms" => value.split(',').all(|f| captcha::SHOP_FORMS.contains(&f.trim())),
+        "admin/captcha/forms" => value.split(',').all(|f| captcha::ADMIN_FORMS.contains(&f.trim())),
+        "customer/captcha/mode" | "admin/captcha/mode" => value == "always" || value == "after_fail",
+        "customer/captcha/timeout" | "admin/captcha/timeout" => value.parse().is_ok_and(|v: i64| (1..=1440).contains(&v)),
+        "customer/captcha/failed_attempts_login" | "admin/captcha/failed_attempts_login" | "customer/captcha/failed_attempts_ip"
+        | "admin/captcha/failed_attempts_ip" => value.parse().is_ok_and(|v: i64| (0..=100_000).contains(&v)),
         "admin/security/lockout_failures" => value.parse().is_ok_and(|v: i64| (0..=100).contains(&v)),
         "admin/security/lockout_threshold" => value.parse().is_ok_and(|v: i64| (1..=100_000).contains(&v)),
         "oauth/access_token_lifetime/admin" => value.parse().is_ok_and(|v: i64| (1..=720).contains(&v)),

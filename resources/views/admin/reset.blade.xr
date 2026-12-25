@@ -1,0 +1,18 @@
+@extends('layouts.admin')
+
+@section('content')
+    <main>
+        <h1>Đặt mật khẩu mới</h1>
+        @if(!error.is_empty())
+            <p class="error" role="alert">{{ error }}</p>
+        @endif
+        <form method="post" action="/admin/reset">
+            @csrf
+            <input type="hidden" name="token" value="{{ token }}">
+            <label>Mật khẩu mới <input type="password" name="password" minlength="8" autocomplete="new-password" required autofocus></label>
+            <p>Từ 8 ký tự, có cả chữ và số.</p>
+            <button>Lưu mật khẩu</button>
+        </form>
+        <p class="more"><a href="/admin/forgot">Gửi lại liên kết</a></p>
+    </main>
+@endsection

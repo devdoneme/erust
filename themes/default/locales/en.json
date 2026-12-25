@@ -22,6 +22,11 @@
   "compare": { "title": "Compare", "add": "Compare", "remove": "Stop comparing", "empty": "There is nothing to compare yet." },
   "alert": { "stock": "Tell me when it is back", "price": "Tell me when the price drops", "saved": "We will send you an email." },
   "gift": { "title": "Gift message", "sender": "From", "recipient": "To", "message": "Message", "save": "Save message", "saved": "The message is saved." },
+  "captcha": {
+    "label": "Type the letters in the picture",
+    "picture": "Picture of the letters to type",
+    "another": "Show another picture"
+  },
   "contact": { "title": "Contact us", "intro": "Send us a question and we will answer by email.", "name": "Name", "comment": "Message", "send": "Send", "sent": "Sent. We will get back to you soon." },
   "forgot": { "title": "Forgot your password?", "intro": "Enter your account's email address and we will send a link to choose a new password.", "send": "Send link", "back": "Back to sign in", "sent": "If there is an account with this address, you will receive a link to reset the password.", "new": "Choose a new password", "save": "Save password", "again": "Send another link", "done": "Your password is changed. Please sign in again." }
 }

@@ -87,6 +87,8 @@ async fn run() -> Result<(), sqlx::Error> {
     for statement in [
         "DELETE FROM customer_tokens WHERE expires_at <= unixepoch()",
         "DELETE FROM admin_tokens WHERE expires_at <= unixepoch()",
+        "DELETE FROM captcha_log WHERE updated_at <= unixepoch() - 86400",
+        "DELETE FROM admin_password_resets WHERE expires_at <= unixepoch()",
         "DELETE FROM operations WHERE started_at < unixepoch() - 180 * 86400",
         "DELETE FROM notices WHERE is_read = 1 AND created_at < unixepoch() - 90 * 86400",
         "DELETE FROM oauth_nonces WHERE timestamp < unixepoch() - 1800",

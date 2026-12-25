@@ -17,6 +17,7 @@ struct Note {
     username: String,
     resource: String,
     failed: bool,
+    ip: String,
 }
 
 tokio::task_local! {
@@ -25,6 +26,11 @@ tokio::task_local! {
 
 /// Months stay as single entries this long before they are archived.
 const KEEP_SECONDS: i64 = 60 * 24 * 3600;
+
+/// The address the current change comes from; behind a proxy, the proxy's.
+pub fn ip() -> String {
+    NOTE.try_with(|n| n.borrow().ip.clone()).unwrap_or_default()
+}
 
 /// Says who the current request is from and what it needs.
 pub fn note(username: &str, resource: &str) {
@@ -58,7 +64,7 @@ pub async fn layer(request: Request, next: Next) -> Response {
         return next.run(request).await;
     }
     let ip = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string()).unwrap_or_default();
-    NOTE.scope(RefCell::default(), async move {
+    NOTE.scope(RefCell::new(Note { ip: ip.clone(), ..Note::default() }), async move {
         let response = next.run(request).await;
         let note = NOTE.with(|n| n.borrow().clone());
         if !note.username.is_empty() {

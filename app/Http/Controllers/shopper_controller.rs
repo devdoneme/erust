@@ -16,7 +16,7 @@ use crate::controllers::theme_controller::{self as theme, notice};
 use crate::controllers::{address_controller as address, content_controller, engagement_controller as engagement, feed_controller, link_controller as link, sales_controller};
 use crate::models::product::COLUMNS;
 use crate::models::Product;
-use crate::services::{currency, listing, media, store, ApiError, ApiResult};
+use crate::services::{captcha, currency, listing, media, store, ApiError, ApiResult};
 
 fn to(path: &str) -> ApiResult<Response> {
     Ok(Redirect::to(path).into_response())
@@ -397,6 +397,13 @@ pub struct ContactForm {
     #[serde(default)]
     telephone: String,
     comment: String,
+    #[serde(default, skip_serializing)]
+    captcha: String,
+}
+
+async fn contact_page(session: &Session, form: Value, error: String) -> ApiResult<Response> {
+    let shown = json!({ captcha::CONTACT: captcha::show(session, captcha::CONTACT, "").await? });
+    theme::page(session, "contact", json!({ "form": form, "error": error, "captcha": shown })).await
 }
 
 pub async fn contact(session: Session) -> ApiResult<Response> {
@@ -405,33 +412,45 @@ pub async fn contact(session: Session) -> ApiResult<Response> {
         let Json(me) = crate::controllers::customer_controller::me(headers).await?;
         form = json!({ "email": me["email"], "firstname": me["firstname"], "lastname": me["lastname"] });
     }
-    theme::page(&session, "contact", json!({ "form": form })).await
+    contact_page(&session, form, String::new()).await
 }
 
 pub async fn send_contact(session: Session, Form(f): Form<ContactForm>) -> ApiResult<Response> {
     let form = serde_json::to_value(&f).unwrap_or_default();
+    if let Err(error) = captcha::check(&session, captcha::CONTACT, "", Some(&f.captcha)).await {
+        return contact_page(&session, form, error.1).await;
+    }
     match content_controller::contact(body(form.clone())?).await {
         Ok(_) => {
             notice(&session, "contact.sent").await;
             to("/contact")
         }
-        Err(error) => theme::page(&session, "contact", json!({ "form": form, "error": error.1 })).await,
+        Err(error) => contact_page(&session, form, error.1).await,
     }
 }
 
 // --- a forgotten password ---
 
 pub async fn forgot(session: Session) -> ApiResult<Response> {
-    theme::page(&session, "forgot", json!({ "form": {} })).await
+    forgot_page(&session, "", String::new()).await
+}
+
+async fn forgot_page(session: &Session, email: &str, error: String) -> ApiResult<Response> {
+    let shown = json!({ captcha::FORGOT: captcha::show(session, captcha::FORGOT, "").await? });
+    theme::page(session, "forgot", json!({ "form": { "email": email }, "error": error, "captcha": shown })).await
 }
 
 #[derive(Deserialize)]
 pub struct ForgotForm {
     email: String,
+    captcha: Option<String>,
 }
 
 /// Says the same whether there is such an account or not.
 pub async fn send_forgot(session: Session, Form(f): Form<ForgotForm>) -> ApiResult<Response> {
+    if let Err(error) = captcha::check(&session, captcha::FORGOT, "", f.captcha.as_deref()).await {
+        return forgot_page(&session, &f.email, error.1).await;
+    }
     let _ = address::forgot_password(body(json!({ "email": f.email }))?).await?;
     notice(&session, "forgot.sent").await;
     to("/account")

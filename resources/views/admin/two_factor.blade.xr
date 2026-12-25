@@ -1,0 +1,21 @@
+@extends('layouts.admin')
+
+@section('content')
+    <main>
+        <h1>Xác thực 2 lớp</h1>
+        @if(!error.is_empty())
+            <p class="error" role="alert">{{ error }}</p>
+        @endif
+        @if(!picture.is_empty())
+            <p>Cửa hàng yêu cầu xác thực 2 lớp. Quét hình bằng ứng dụng như Google Authenticator, rồi nhập mã 6 số ứng dụng hiện ra.</p>
+            <p class="qr"><img src="{{ picture }}" width="200" height="200" alt="Mã QR cho ứng dụng xác thực"></p>
+            <p>Không quét được? Nhập khóa này: <code>{{ secret }}</code></p>
+        @endif
+        <form method="post" action="/admin/two-factor">
+            @csrf
+            <label>Mã 6 số trên điện thoại <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required autofocus></label>
+            <button>Xác nhận</button>
+        </form>
+        <p class="more"><a href="/admin/login">Đăng nhập tài khoản khác</a></p>
+    </main>
+@endsection
