@@ -54,10 +54,10 @@ export default function Dashboard() {
             {error && <Alert type="error" title={error} closable style={{ marginBottom: 16 }} />}
             <ProCard gutter={[16, 16]} ghost wrap>
                 {[
-                    tile('Đơn chờ xử lý', summary.orders?.pending, '/orders?status=pending'),
-                    tile('Đơn chưa giao', summary.orders?.to_ship, '/orders'),
-                    tile('Cảnh báo bán vượt', summary.oversold, '/stock?tab=alerts'),
-                    tile('Lỗi đồng bộ sàn', summary.sync_errors, '/channels'),
+                    tile('Đơn chờ xử lý', summary.orders?.pending, '/sales/orders?status=pending'),
+                    tile('Đơn chưa giao', summary.orders?.to_ship, '/sales/orders'),
+                    tile('Cảnh báo bán vượt', summary.oversold, '/catalog/stock?tab=alerts'),
+                    tile('Lỗi đồng bộ sàn', summary.sync_errors, '/sales/channels'),
                 ].filter(Boolean).map((card, i) => <ProCard key={i} ghost colSpan={{ xs: 12, md: 6 }}>{card}</ProCard>)}
             </ProCard>
             {may(ACL.reports) && (

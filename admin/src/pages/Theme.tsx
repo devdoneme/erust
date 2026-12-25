@@ -199,7 +199,7 @@ export default function Theme() {
         }
     }
 
-    if (error) return <PageContainer title="Giao diện" onBack={() => navigate('/themes')}><Alert type="error" title={error} /></PageContainer>;
+    if (error) return <PageContainer title="Giao diện" onBack={() => navigate('/content/themes')}><Alert type="error" title={error} /></PageContainer>;
     if (!about || !values) return <Spin style={{ display: 'block', margin: '80px auto' }} />;
 
     const sectionsOf = (page: string): ReactNode => {
@@ -236,7 +236,7 @@ export default function Theme() {
     return (
         <PageContainer
             title={about.theme.title}
-            onBack={() => navigate('/themes')}
+            onBack={() => navigate('/content/themes')}
             tags={[
                 ...(about.active ? [<Tag key="on" color="green">Đang dùng</Tag>] : []),
                 ...(about.has_draft ? [<Tag key="draft" color="gold">Có thay đổi chưa đăng</Tag>] : []),

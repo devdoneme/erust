@@ -26,7 +26,7 @@ export function Bars({ data }: { data: Bar[] }) {
                         >
                             <div style={{
                                 width: '100%', maxWidth: 32, height: `${(d.value / top) * 100}%`, borderRadius: '4px 4px 0 0',
-                                background: '#2a78d6', opacity: at === null || at === i ? 1 : 0.55,
+                                background: token.colorPrimary, opacity: at === null || at === i ? 1 : 0.55,
                             }} />
                         </div>
                     ))}

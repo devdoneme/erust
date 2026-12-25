@@ -13,11 +13,7 @@ pub fn schedule() -> Schedule {
         .hourly(|| async { larust_support::maintenance::clean().await })
         .hourly(|| async { crate::services::cron::clean().await })
         .every_minute(|| async {
-            crate::services::meili::flush().await;
-            // Also without the inventory worker carts must not hold goods forever.
-            if let Err(error) = crate::services::stock::expire_holds().await {
-                eprintln!("holds not ended: {}", error.1);
-            }
+            crate::services::cron::minute().await;
             Ok(())
         })
     // Add your own scheduled tasks here, e.g.:

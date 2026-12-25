@@ -297,6 +297,13 @@ pub async fn unpark(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<V
     Ok(Json(pos_desk::unpark(id).await?))
 }
 
+/// POST /V1/pos/parked/{id}/discard - drops a parked sale without selling it.
+pub async fn discard(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
+    authorize(&headers, SELL).await?;
+    pos_desk::discard(id).await?;
+    Ok(Json(true))
+}
+
 pub async fn sales(headers: HeaderMap, Query(s): Query<Search>) -> ApiResult<Json<Vec<Value>>> {
     authorize(&headers, SELL).await?;
     Ok(Json(pos_desk::sales(s.register_id, &s.q).await?))

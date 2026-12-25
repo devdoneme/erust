@@ -97,15 +97,18 @@ async fn process(id: i64) {
     if let Err(error) = try_process(id).await {
         eprintln!("marketplace event {id}: {}", error.1);
         let saved = async {
-            sqlx::query(
+            let now: Option<(String, String, String)> = sqlx::query_as(
                 "UPDATE channel_events SET error = $1, status = CASE WHEN attempts > $2 THEN 'failed' ELSE status END \
-                 WHERE id = $3 AND status = 'pending'",
+                 WHERE id = $3 AND status = 'pending' RETURNING status, channel || ' ' || external_order_id, error",
             )
             .bind(error.1)
             .bind(RETRIES.len() as i64)
             .bind(id)
-            .execute(pool()?)
+            .fetch_optional(pool()?)
             .await?;
+            if let Some((_, order, error)) = now.filter(|(status, ..)| status == "failed") {
+                super::notices::add(super::notices::CRITICAL, &format!("Không nhận được đơn từ sàn: {order}"), &error).await;
+            }
             ApiResult::Ok(())
         };
         if let Err(error) = saved.await {
@@ -134,6 +137,19 @@ async fn try_process(id: i64) -> ApiResult<()> {
         .bind(id)
         .execute(pool()?)
         .await?;
+    Ok(())
+}
+
+/// Another round of attempts, starting now.
+pub async fn retry_event(id: i64) -> ApiResult<()> {
+    let found = sqlx::query("UPDATE channel_events SET status = 'pending', attempts = 0, next_attempt_at = now() WHERE id = $1 AND status <> 'processed'")
+        .bind(id)
+        .execute(pool()?)
+        .await?;
+    if found.rows_affected() == 0 {
+        return Err(ApiError::not_found("There is no such event that is not done yet."));
+    }
+    process(id).await;
     Ok(())
 }
 

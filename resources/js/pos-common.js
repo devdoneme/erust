@@ -57,6 +57,10 @@ const VI = {
     'Store view code': 'Mã store view', 'Country code': 'Mã quốc gia', 'Goods come from': 'Lấy hàng từ kho', 'Address': 'Địa chỉ',
     'Text at the end of the receipt': 'Dòng cuối hóa đơn', 'Active': 'Đang dùng', 'Edit': 'Sửa', 'Saved.': 'Đã lưu.',
     'Minutes ahead of UTC': 'Lệch múi giờ so với UTC (phút)', 'User': 'Người làm', 'You may not use this page.': 'Bạn không có quyền dùng trang này.',
+    'Clear sale': 'Hủy đơn đang bán', 'Clear this sale and start again?': 'Hủy đơn đang bán và làm lại từ đầu?', 'The sale is cleared.': 'Đã hủy đơn đang bán.',
+    'Enter a quantity for at least one item to return.': 'Nhập số lượng cho ít nhất một sản phẩm cần trả.',
+    'Discard': 'Bỏ','Discard this parked sale?': 'Bỏ đơn tạm giữ này?', 'The parked sale is discarded.': 'Đã bỏ đơn tạm giữ.',
+    'Scan a product or pick one from the search results.': 'Quét mã hoặc chọn sản phẩm trong kết quả tìm kiếm.',
 };
 /// What the server answers, which is always in English.
 const VI_ERRORS = [

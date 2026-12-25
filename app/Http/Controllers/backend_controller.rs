@@ -107,6 +107,7 @@ pub async fn session_info(session: Session) -> ApiResult<Response> {
     let body: Value = json!({
         "username": username(&headers).await?,
         "resources": resources.split(',').map(str::trim).collect::<Vec<_>>(),
+        "layout": larust_support::serde_json::from_str::<Value>(&admin::layout(&token).await?).unwrap_or_default(),
         "csrf": larust_http::csrf::token(&session).await,
         "base_currency": store.base,
         "store_name": store.config("general/store_information/name").unwrap_or("erust"),

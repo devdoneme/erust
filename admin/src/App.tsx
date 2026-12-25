@@ -1,12 +1,13 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { ProLayout } from '@ant-design/pro-components';
 import {
-    ApiOutlined, AppstoreOutlined, BgColorsOutlined, DashboardOutlined, GiftOutlined, InboxOutlined, LogoutOutlined, SafetyOutlined, SettingOutlined, ShopOutlined,
-    ShoppingCartOutlined, TagsOutlined, TeamOutlined, UserOutlined, WalletOutlined,
+    BellOutlined, BgColorsOutlined, DashboardOutlined, LogoutOutlined, NotificationOutlined, ShopOutlined, ShoppingCartOutlined, TagsOutlined, TeamOutlined,
+    ToolOutlined, UserOutlined,
 } from '@ant-design/icons';
-import { Dropdown, Result, Spin } from 'antd';
-import { Link, Route, Routes, useLocation } from 'react-router-dom';
-import { ACL, current, may, signOut } from './api';
+import { Badge, Dropdown, FloatButton, Result, Spin } from 'antd';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { ACL, current, get, may, signOut } from './api';
+import { useLayout } from './layout';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Orders = lazy(() => import('./pages/Orders'));
@@ -25,72 +26,180 @@ const Access = lazy(() => import('./pages/Access'));
 const Integrations = lazy(() => import('./pages/Integrations'));
 const Account = lazy(() => import('./pages/Account'));
 const Settings = lazy(() => import('./pages/Settings'));
+const Import = lazy(() => import('./pages/system/Exchange').then((m) => ({ default: m.Import })));
+const Export = lazy(() => import('./pages/system/Exchange').then((m) => ({ default: m.Export })));
+const TaxRates = lazy(() => import('./pages/system/TaxRates'));
+const Operations = lazy(() => import('./pages/system/Operations'));
+const Schedules = lazy(() => import('./pages/system/Schedules'));
+const Caches = lazy(() => import('./pages/system/Tools').then((m) => ({ default: m.Caches })));
+const Indexes = lazy(() => import('./pages/system/Tools').then((m) => ({ default: m.Indexes })));
+const Report = lazy(() => import('./pages/system/Report'));
+const ActionLog = lazy(() => import('./pages/system/ActionLog').then((m) => ({ default: m.ActionLog })));
+const Archives = lazy(() => import('./pages/system/ActionLog').then((m) => ({ default: m.Archives })));
+const EventList = lazy(() => import('./pages/system/Events').then((m) => ({ default: m.EventList })));
+const EventStatus = lazy(() => import('./pages/system/Events').then((m) => ({ default: m.EventStatus })));
+const EventProviders = lazy(() => import('./pages/system/Events').then((m) => ({ default: m.EventProviders })));
+const Webhooks = lazy(() => import('./pages/system/Events').then((m) => ({ default: m.Webhooks })));
+const Notices = lazy(() => import('./pages/system/Other').then((m) => ({ default: m.Notices })));
+const Variables = lazy(() => import('./pages/system/Other').then((m) => ({ default: m.Variables })));
+const Synonyms = lazy(() => import('./pages/system/Other').then((m) => ({ default: m.Synonyms })));
 
-const MENU = [
-    { path: '/', name: 'Tổng quan', icon: <DashboardOutlined />, needs: [] },
-    { path: '/orders', name: 'Đơn hàng', icon: <ShoppingCartOutlined />, needs: [ACL.orders] },
-    { path: '/products', name: 'Sản phẩm', icon: <TagsOutlined />, needs: [ACL.products] },
-    { path: '/categories', name: 'Danh mục', icon: <AppstoreOutlined />, needs: [ACL.categories] },
-    { path: '/stock', name: 'Tồn kho', icon: <InboxOutlined />, needs: [ACL.stock] },
-    { path: '/channels', name: 'Kênh bán', icon: <ShopOutlined />, needs: [ACL.channels] },
-    { path: '/promotions', name: 'Khuyến mãi', icon: <GiftOutlined />, needs: [ACL.cartRules, ACL.catalogRules] },
-    { path: '/customers', name: 'Khách hàng', icon: <TeamOutlined />, needs: [ACL.customers] },
-    { path: '/pos', name: 'Bán tại quầy', icon: <WalletOutlined />, needs: [ACL.sell] },
-    { path: '/themes', name: 'Giao diện', icon: <BgColorsOutlined />, needs: [ACL.themes] },
-    { path: '/access', name: 'Tài khoản và quyền', icon: <SafetyOutlined />, needs: [ACL.users, ACL.roles] },
-    { path: '/integrations', name: 'Tích hợp', icon: <ApiOutlined />, needs: [ACL.integrations] },
-    { path: '/settings', name: 'Cấu hình', icon: <SettingOutlined />, needs: [ACL.config] },
+interface Screen { path: string; name: string; needs: string[]; page: ReactNode; icon?: ReactNode }
+interface Group { path: string; name: string; icon?: ReactNode; routes: (Group | Screen)[] }
+
+/** The menu, in the groups Magento has. */
+const MENU: (Group | Screen)[] = [
+    { path: '/', name: 'Tổng quan', icon: <DashboardOutlined />, needs: [], page: <Dashboard /> },
+    { path: '/sales', name: 'Bán hàng', icon: <ShoppingCartOutlined />, routes: [
+        { path: '/sales/orders', name: 'Đơn hàng', needs: [ACL.orders], page: <Orders /> },
+        { path: '/sales/pos', name: 'Bán tại quầy', needs: [ACL.sell], page: <Pos /> },
+        { path: '/sales/channels', name: 'Kênh bán', needs: [ACL.channels], page: <Channels /> },
+    ] },
+    { path: '/catalog', name: 'Hàng hóa', icon: <TagsOutlined />, routes: [
+        { path: '/catalog/products', name: 'Sản phẩm', needs: [ACL.products], page: <Products /> },
+        { path: '/catalog/categories', name: 'Danh mục', needs: [ACL.categories], page: <Categories /> },
+        { path: '/catalog/stock', name: 'Tồn kho', needs: [ACL.stock], page: <Stock /> },
+    ] },
+    { path: '/customers', name: 'Khách hàng', icon: <TeamOutlined />, needs: [ACL.customers], page: <Customers /> },
+    { path: '/marketing', name: 'Tiếp thị', icon: <NotificationOutlined />, routes: [
+        { path: '/marketing/promotions', name: 'Khuyến mãi', needs: [ACL.cartRules, ACL.catalogRules], page: <Promotions /> },
+        { path: '/marketing/synonyms', name: 'Từ đồng nghĩa', needs: [ACL.synonyms], page: <Synonyms /> },
+    ] },
+    { path: '/content', name: 'Nội dung', icon: <BgColorsOutlined />, routes: [
+        { path: '/content/themes', name: 'Giao diện', needs: [ACL.themes], page: <Themes /> },
+    ] },
+    { path: '/stores', name: 'Cửa hàng', icon: <ShopOutlined />, routes: [
+        { path: '/stores/settings', name: 'Cấu hình', needs: [ACL.config], page: <Settings /> },
+    ] },
+    { path: '/system', name: 'Hệ thống', icon: <ToolOutlined />, routes: [
+        { path: '/system/data', name: 'Truyền dữ liệu', routes: [
+            { path: '/system/data/import', name: 'Nhập', needs: [ACL.import], page: <Import /> },
+            { path: '/system/data/export', name: 'Xuất', needs: [ACL.export], page: <Export /> },
+            { path: '/system/data/tax-rates', name: 'Nhập/xuất thuế suất', needs: [ACL.tax], page: <TaxRates /> },
+            { path: '/system/data/history', name: 'Lịch sử nhập', needs: [ACL.history, ACL.import, ACL.bulk], page: <Operations key="history" imports /> },
+            { path: '/system/data/schedules', name: 'Nhập/xuất theo lịch', needs: [ACL.import, ACL.export], page: <Schedules /> },
+        ] },
+        { path: '/system/extensions', name: 'Mở rộng', routes: [
+            { path: '/system/extensions/integrations', name: 'Tích hợp', needs: [ACL.integrations], page: <Integrations /> },
+        ] },
+        { path: '/system/tools', name: 'Công cụ', routes: [
+            { path: '/system/tools/cache', name: 'Bộ nhớ đệm', needs: [ACL.cache], page: <Caches /> },
+            { path: '/system/tools/indexes', name: 'Chỉ mục', needs: [ACL.index], page: <Indexes /> },
+        ] },
+        { path: '/system/support', name: 'Hỗ trợ', routes: [
+            { path: '/system/support/report', name: 'Báo cáo hệ thống', needs: [ACL.report], page: <Report /> },
+        ] },
+        { path: '/system/permissions', name: 'Phân quyền', routes: [
+            { path: '/system/permissions/users', name: 'Tất cả tài khoản', needs: [ACL.users], page: <Access key="users" show="users" /> },
+            { path: '/system/permissions/locked', name: 'Tài khoản bị khóa', needs: [ACL.users], page: <Access key="locked" show="locked" /> },
+            { path: '/system/permissions/roles', name: 'Vai trò', needs: [ACL.roles], page: <Access key="roles" show="roles" /> },
+        ] },
+        { path: '/system/logs', name: 'Nhật ký', routes: [
+            { path: '/system/logs/actions', name: 'Thao tác', needs: [ACL.actionLog], page: <ActionLog /> },
+            { path: '/system/logs/archive', name: 'Lưu trữ', needs: [ACL.actionLog], page: <Archives /> },
+            { path: '/system/logs/bulk', name: 'Tác vụ hàng loạt', needs: [ACL.bulk], page: <Operations key="bulk" /> },
+        ] },
+        { path: '/system/other', name: 'Thiết lập khác', routes: [
+            { path: '/system/other/notices', name: 'Thông báo', needs: [ACL.notices], page: <Notices /> },
+            { path: '/system/other/variables', name: 'Biến tùy chỉnh', needs: [ACL.variables], page: <Variables /> },
+        ] },
+        { path: '/system/events', name: 'Sự kiện', routes: [
+            { path: '/system/events/list', name: 'Danh sách', needs: [ACL.events], page: <EventList /> },
+            { path: '/system/events/status', name: 'Tình trạng', needs: [ACL.events], page: <EventStatus /> },
+            { path: '/system/events/providers', name: 'Nguồn sự kiện', needs: [ACL.events], page: <EventProviders /> },
+        ] },
+        { path: '/system/webhooks', name: 'Webhook', routes: [
+            { path: '/system/webhooks/log', name: 'Nhật ký webhook', needs: [ACL.events], page: <Webhooks /> },
+        ] },
+    ] },
 ];
+
+/** Where screens were before they were in groups: bookmarks still work. */
+const MOVED: Record<string, string> = {
+    orders: '/sales/orders', pos: '/sales/pos', channels: '/sales/channels', products: '/catalog/products', categories: '/catalog/categories', stock: '/catalog/stock',
+    promotions: '/marketing/promotions', themes: '/content/themes', settings: '/stores/settings',
+};
+
+const screens = (list: (Group | Screen)[]): Screen[] => list.flatMap((m) => ('routes' in m ? screens(m.routes) : [m]));
+const SCREENS = screens(MENU);
+const open = (s: Screen) => s.needs.length === 0 || may(...s.needs);
+
+type Line = { path: string; name: string; icon?: ReactNode; routes?: Line[] };
+/** What this account may see, without groups that would be empty. */
+const visible = (list: (Group | Screen)[]): Line[] => list.flatMap((m): Line[] => {
+    if (!('routes' in m)) return open(m) ? [{ path: m.path, name: m.name, icon: m.icon }] : [];
+    const routes = visible(m.routes);
+    return routes.length ? [{ path: m.path, name: m.name, icon: m.icon, routes }] : [];
+});
+
+function Missing() {
+    const { pathname, search } = useLocation();
+    const [, first, ...rest] = pathname.split('/');
+    if (MOVED[first]) return <Navigate to={[MOVED[first], ...rest].join('/') + search} replace />;
+    return <Result status="404" title="Không tìm thấy trang" />;
+}
+
+function Bell() {
+    const { pathname } = useLocation();
+    const [unread, setUnread] = useState(0);
+    useEffect(() => {
+        const load = () => { get<{ unread: number }>('v1/admin/system/notices', { size: 1 }).then((n) => setUnread(n.unread), () => undefined); };
+        load();
+        window.addEventListener('erust:notices', load);
+        return () => window.removeEventListener('erust:notices', load);
+    }, [pathname]);
+    return <Link to="/system/other/notices" aria-label={`Thông báo, ${unread} chưa đọc`}><Badge count={unread} size="small"><BellOutlined style={{ fontSize: 16 }} /></Badge></Link>;
+}
 
 export function Shell() {
     const { pathname } = useLocation();
-    const allowed = MENU.filter((m) => m.needs.length === 0 || may(...m.needs));
-    // The screen a deeper address such as /products/3 belongs to.
-    const screen = MENU.find((m) => m.path !== '/' && (pathname === m.path || pathname.startsWith(`${m.path}/`)));
-    const denied = screen && !allowed.includes(screen);
+    const [look] = useLayout();
+    // The screen a deeper address such as /catalog/products/3 belongs to.
+    const screen = SCREENS.find((m) => m.path !== '/' && (pathname === m.path || pathname.startsWith(`${m.path}/`)));
+    const denied = screen && !open(screen);
+    // The account's own menu is in the header, or in the menu where there is no header.
+    const stranded = look.layout === 'side' ? !look.menu : !look.header;
     return (
-        <ProLayout
-            title={current().store_name}
-            logo={<ShopOutlined style={{ fontSize: 22, color: '#1677ff' }} />}
-            layout="mix"
-            fixSiderbar
-            location={{ pathname: screen?.path ?? pathname }}
-            route={{ path: '/', routes: allowed.map(({ path, name, icon }) => ({ path, name, icon })) }}
-            menuItemRender={(item, dom) => <Link to={item.path ?? '/'}>{dom}</Link>}
-            headerTitleRender={(logo, title) => <Link to="/">{logo}{title}</Link>}
-            avatarProps={{
-                icon: <UserOutlined />,
-                size: 'small',
-                title: current().username,
-                render: (_, dom) => (
-                    <Dropdown menu={{ items: [{ key: 'me', icon: <UserOutlined />, label: <Link to="/account">Tài khoản của tôi</Link> }, { key: 'out', icon: <LogoutOutlined />, label: 'Đăng xuất', onClick: signOut }] }}>{dom}</Dropdown>
-                ),
-            }}
-        >
-            {denied ? <Result status="403" title="Không có quyền" subTitle="Tài khoản của bạn không được mở trang này." /> : (
-                <Suspense fallback={<Spin style={{ display: 'block', margin: '80px auto' }} />}>
-                    <Routes>
-                        <Route path="/" element={<Dashboard />} />
-                        <Route path="/orders" element={<Orders />} />
-                        <Route path="/orders/:id" element={<Order />} />
-                        <Route path="/products" element={<Products />} />
-                        <Route path="/products/:id" element={<Product key={pathname} />} />
-                        <Route path="/categories" element={<Categories />} />
-                        <Route path="/stock" element={<Stock />} />
-                        <Route path="/channels" element={<Channels />} />
-                        <Route path="/promotions" element={<Promotions />} />
-                        <Route path="/customers" element={<Customers />} />
-                        <Route path="/pos" element={<Pos />} />
-                        <Route path="/themes" element={<Themes />} />
-                        <Route path="/themes/:name" element={<Theme key={pathname} />} />
-                        <Route path="/access" element={<Access />} />
-                        <Route path="/integrations" element={<Integrations />} />
-                        <Route path="/account" element={<Account />} />
-                        <Route path="/settings" element={<Settings />} />
-                        <Route path="*" element={<Result status="404" title="Không tìm thấy trang" />} />
-                    </Routes>
-                </Suspense>
-            )}
-        </ProLayout>
+        <>
+            <ProLayout
+                title={current().store_name}
+                logo={<ShopOutlined style={{ fontSize: 22, color: look.colorPrimary }} />}
+                siderWidth={256} navTheme={look.navTheme} colorPrimary={look.colorPrimary} layout={look.layout} siderMenuType={look.siderMenuType} contentWidth={look.layout === 'top' ? look.contentWidth : 'Fluid'}
+                fixedHeader={look.fixedHeader} fixSiderbar={look.fixSiderbar} splitMenus={look.layout === 'mix' && look.splitMenus}
+                {...(!look.header && { headerRender: false })} {...(!look.menu && { menuRender: false })} {...(!look.menuHeader && { menuHeaderRender: false })}
+                footerRender={look.footer ? () => <div style={{ textAlign: 'center', padding: '16px 0', opacity: 0.55 }}>{current().store_name} · erust</div> : false}
+                location={{ pathname: screen?.path ?? pathname }}
+                route={{ path: '/', routes: visible(MENU) }}
+                menuItemRender={(item, dom) => <Link to={item.path ?? '/'}>{dom}</Link>}
+                headerTitleRender={(logo, title) => <Link to="/">{logo}{look.menuHeader && title}</Link>}
+                actionsRender={() => (may(ACL.notices) ? [<Bell key="bell" />] : [])}
+                avatarProps={{
+                    icon: <UserOutlined />,
+                    size: 'small',
+                    title: current().username,
+                    render: (_, dom) => (
+                        <Dropdown menu={{ items: [
+                            { key: 'me', icon: <UserOutlined />, label: <Link to="/account">Tài khoản của tôi</Link> },
+                            { key: 'look', icon: <BgColorsOutlined />, label: <Link to="/account?tab=layout">Thiết lập giao diện</Link> },
+                            { key: 'out', icon: <LogoutOutlined />, label: 'Đăng xuất', onClick: signOut },
+                        ] }}>{dom}</Dropdown>
+                    ),
+                }}
+            >
+                {denied ? <Result status="403" title="Không có quyền" subTitle="Tài khoản của bạn không được mở trang này." /> : (
+                    <Suspense fallback={<Spin style={{ display: 'block', margin: '80px auto' }} />}>
+                        <Routes>
+                            {SCREENS.map((s) => <Route key={s.path} path={s.path} element={s.page} />)}
+                            <Route path="/sales/orders/:id" element={<Order />} />
+                            <Route path="/catalog/products/:id" element={<Product key={pathname} />} />
+                            <Route path="/content/themes/:name" element={<Theme key={pathname} />} />
+                            <Route path="/account" element={<Account />} />
+                            <Route path="*" element={<Missing />} />
+                        </Routes>
+                    </Suspense>
+                )}
+            </ProLayout>
+            {stranded && <Link to="/account?tab=layout" aria-label="Thiết lập giao diện"><FloatButton icon={<UserOutlined />} tooltip="Tài khoản và giao diện" /></Link>}
+        </>
     );
 }

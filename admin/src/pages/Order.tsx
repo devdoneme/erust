@@ -96,7 +96,7 @@ export default function Order() {
         <PageContainer
             title={`Đơn #${order.entity_id}`}
             tags={<Badge status={status?.status.toLowerCase() as 'default'} text={status?.text ?? order.status} />}
-            breadcrumb={{ items: [{ title: <Link to="/orders">Đơn hàng</Link> }, { title: `#${order.entity_id}` }] }}
+            breadcrumb={{ items: [{ title: <Link to="/sales/orders">Đơn hàng</Link> }, { title: `#${order.entity_id}` }] }}
             extra={
                 <Space wrap>
                     {some(toInvoice) && may('Magento_Sales::invoice') && (

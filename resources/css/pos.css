@@ -1,36 +1,109 @@
-:root { color-scheme: light dark; --line: color-mix(in srgb, currentColor 20%, transparent); --main: #0b6e4f; }
+/* POS screens: sell, manage and receipt share this sheet. Colours come from the variables below; dark mode swaps them. */
+:root {
+    color-scheme: light dark;
+    --main: #0b6e4f;
+    --main-ink: #fff;
+    --bg: #f4f6f5;
+    --surface: #fff;
+    --text: #1c2420;
+    --muted: #5d6963;
+    --line: #dde3e0;
+    --danger: #c62839;
+    --focus: #2b7de9;
+    --radius: .6rem;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --main: #2fa97f;
+        --main-ink: #06120d;
+        --bg: #101412;
+        --surface: #171d1a;
+        --text: #e5ebe8;
+        --muted: #98a59e;
+        --line: #2a332e;
+        --danger: #ff8296;
+        --focus: #6aa8ff;
+        --shadow: none;
+    }
+}
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { font: 16px/1.4 system-ui, sans-serif; margin: 0; }
-header { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; padding: .5rem 1rem; border-bottom: 1px solid var(--line); }
-header strong { margin-right: auto; }
-main { padding: 1rem; }
-h1 { font-size: 1.4rem; margin: 0 0 .75rem; }
-h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; }
-#sell { display: grid; grid-template-columns: 1fr minmax(20rem, 28rem); gap: 1.5rem; align-items: start; }
-input, select, button, textarea { font: inherit; min-height: 2.75rem; padding: .4rem .7rem; border: 1px solid var(--line); border-radius: .4rem; }
+body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; background: var(--bg); color: var(--text); }
+a { color: var(--main); }
+
+/* Top bar: brand on the left, screen tabs on the right. */
+header { position: sticky; top: 0; z-index: 10; display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; padding: .6rem 1.25rem; background: var(--surface); border-bottom: 1px solid var(--line); }
+header strong { margin-right: auto; font-size: 1.05rem; }
+header a { color: var(--muted); text-decoration: none; padding: .4rem .65rem; border-radius: .45rem; }
+header a:hover { color: var(--text); background: var(--bg); }
+header button { border-color: transparent; background: transparent; }
+header button:hover:not(:disabled) { background: var(--bg); }
+header button[aria-pressed=true] { background: var(--main); color: var(--main-ink); border-color: var(--main); }
+
+main { padding: 1.25rem; max-width: 90rem; margin: 0 auto; }
+h1 { font-size: 1.35rem; margin: 0 0 .75rem; }
+h2 { font-size: 1rem; font-weight: 650; margin: 1.5rem 0 .6rem; }
+
+/* Status line under the top bar: a quiet tinted strip, red when it is an error. */
+#message { margin: 0; padding: 0 1.25rem; }
+#message:not(:empty) { margin: .75rem 1.25rem 0; padding: .5rem .8rem; border-radius: .5rem; background: color-mix(in srgb, var(--main) 12%, var(--surface)); }
+#message.error:not(:empty) { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
+
+#sell { display: grid; grid-template-columns: 1fr minmax(20rem, 28rem); gap: 1.25rem; align-items: start; }
+
+/* Form controls: one height, one border, a visible focus ring. */
+input, select, button, textarea { font: inherit; min-height: 2.5rem; padding: .45rem .7rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--surface); color: var(--text); }
 input, select, textarea { width: 100%; }
-input[type=checkbox] { width: auto; min-height: 0; }
-button { cursor: pointer; }
-button.main { background: var(--main); color: #fff; border-color: var(--main); width: 100%; font-weight: 600; }
-#charge { position: sticky; bottom: .5rem; }
-#charge:disabled { opacity: 1; filter: grayscale(1); }
-button[aria-pressed=true] { border-color: var(--main); box-shadow: inset 0 0 0 1px var(--main); }
+input[type=checkbox] { width: auto; min-height: 0; accent-color: var(--main); }
+button { cursor: pointer; transition: background-color .15s, border-color .15s; }
+button:hover:not(:disabled) { border-color: var(--main); }
 button:disabled { opacity: .5; cursor: default; }
-:focus-visible { outline: 3px solid #4c9ffe; outline-offset: 1px; }
-#results { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .5rem; margin-top: 1rem; }
-#results button { text-align: left; min-height: 5rem; }
-small { display: block; opacity: .75; }
-.scroll { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; }
-td, th { padding: .4rem .3rem; border-bottom: 1px solid var(--line); text-align: left; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* Primary action: the big button on the sell screen, and the submit button at the foot of each form. */
+button.main, form.card > button:last-child { background: var(--main); color: var(--main-ink); border-color: var(--main); font-weight: 600; }
+button.main { width: 100%; }
+form.card > button:last-child { display: inline-block; margin-top: .5rem; padding-inline: 1.25rem; }
+#charge { position: sticky; bottom: .75rem; box-shadow: var(--shadow); }
+#charge:disabled { opacity: 1; filter: grayscale(1); }
+button[aria-pressed=true] { background: var(--main); color: var(--main-ink); border-color: var(--main); }
+
+/* Cards hold each form or block of settings. */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1rem 1.25rem; margin: 0 0 1rem; max-width: 64rem; }
+.card h2:first-child { margin-top: 0; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0 .9rem; align-items: start; }
+
+/* Labels sit above their field, in a muted tone; a checkbox sits beside its text. */
+label { display: flex; flex-direction: column; gap: .3rem; margin: .5rem 0; font-size: .88rem; color: var(--muted); }
+label:has(> input[type=checkbox]) { flex-direction: row; align-items: center; gap: .5rem; color: var(--text); }
+label > span { font-weight: 550; }
+small { display: block; color: var(--muted); }
+
+/* Tables: a bordered box with a header row, hover highlight and right-aligned numbers. */
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin: 0 0 1rem; }
+.scroll > h2 { margin: 0; padding: .8rem .9rem .4rem; }
+table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+th { font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); background: color-mix(in srgb, var(--bg) 55%, var(--surface)); }
+td, th { padding: .55rem .75rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: color-mix(in srgb, var(--main) 6%, transparent); }
 td input { width: 5rem; }
 .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.total { font-size: 1.5rem; font-weight: 700; }
-label { display: block; margin: .5rem 0; }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; align-items: end; }
-.card { max-width: 30rem; }
-#message { min-height: 1.5rem; margin: 0; padding: .25rem 1rem; }
-#message.error { color: #d3263f; }
-@media (max-width: 52rem) { #sell { grid-template-columns: 1fr; } }
-@media (prefers-color-scheme: dark) { #message.error { color: #ff8296; } a { color: #8ab8ff; } }
+.total { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Empty cart hint and parked sales with their discard button. */
+td.empty { text-align: center; color: var(--muted); padding: 1.5rem .75rem; }
+.parked-row { display: flex; gap: .4rem; margin-bottom: .4rem; }
+.parked-row > button:first-child { flex: 1; text-align: left; }
+
+/* Product tiles on the sell screen. */
+#results { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .6rem; margin-top: 1rem; }
+#results button { text-align: left; min-height: 5.5rem; padding: .7rem; border-radius: var(--radius); }
+
+@media (max-width: 52rem) {
+    #sell { grid-template-columns: 1fr; }
+    main { padding: .75rem; }
+    header { padding: .5rem .75rem; }
+}

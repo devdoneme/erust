@@ -149,6 +149,12 @@ async fn shops_discounts_customers_and_reports() {
     let take = format!("pos/parked/{id}/take");
     assert_eq!(api.ok("POST", &take, json!({})).await, json!({ "cart": [1] }));
     api.bad(&take, json!({})).await;
+    // A parked sale nobody wants is thrown away, once.
+    let spare = api.ok("POST", &parked, json!({ "label": "Bo", "content": { "cart": [2] } })).await;
+    let discard = format!("pos/parked/{spare}/discard");
+    assert_eq!(api.ok("POST", &discard, json!({})).await, json!(true));
+    assert_eq!(api.get(&parked).await, json!([]));
+    api.bad(&discard, json!({})).await;
 
     // --- history and reports, by the shops' own days ---
     let transfer = json!([{ "method": "transfer", "amount": 34 }]);

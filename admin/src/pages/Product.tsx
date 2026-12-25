@@ -126,7 +126,7 @@ export default function Product() {
         try {
             const saved = creating ? await post<Detail>('v1/products', body) : await put<Detail>(`v1/products/${id}`, body);
             message.success('Đã lưu sản phẩm');
-            if (creating) navigate(`/products/${saved.id}`, { replace: true });
+            if (creating) navigate(`/catalog/products/${saved.id}`, { replace: true });
             else fill(saved);
         } catch (e) {
             message.error({ content: text(e), duration: 8 });
@@ -142,7 +142,7 @@ export default function Product() {
     return (
         <PageContainer
             title={creating ? 'Thêm sản phẩm' : loaded?.name}
-            breadcrumb={{ items: [{ title: <Link to="/products">Sản phẩm</Link> }, { title: creating ? 'Thêm mới' : loaded?.name }] }}
+            breadcrumb={{ items: [{ title: <Link to="/catalog/products">Sản phẩm</Link> }, { title: creating ? 'Thêm mới' : loaded?.name }] }}
         >
             <ProForm<Values>
                 form={form}

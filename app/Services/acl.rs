@@ -15,6 +15,12 @@ fn is_known(id: &str) -> bool {
     groups.flat_map(|g| g["children"].as_array().into_iter().flatten()).any(|r| r["id"] == id)
 }
 
+/// How people call it; nothing for what is not in the tree.
+pub fn title(id: &str) -> Option<&'static str> {
+    let groups = tree().as_array().into_iter().flatten();
+    groups.flat_map(|g| g["children"].as_array().into_iter().flatten()).find(|r| r["id"] == id)?["title"].as_str()
+}
+
 pub fn list(resources: &str) -> Vec<&str> {
     resources.split(',').map(str::trim).filter(|r| !r.is_empty()).collect()
 }

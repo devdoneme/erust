@@ -16,7 +16,7 @@ export default function Orders() {
                 form={{ initialValues: { status: params.get('status') ?? undefined } }}
                 toolBarRender={() => [
                     <Input.Search key="id" placeholder="Mở theo mã đơn" inputMode="numeric" style={{ width: 200 }}
-                        onSearch={(id) => /^\d+$/.test(id.trim()) && navigate(`/orders/${id.trim()}`)} />,
+                        onSearch={(id) => /^\d+$/.test(id.trim()) && navigate(`/sales/orders/${id.trim()}`)} />,
                 ]}
                 request={async ({ current, pageSize, status, customer_email, from, to }) => {
                     const found = await get<{ items: Row[]; total_count: number }>('rest/orders', {
@@ -25,7 +25,7 @@ export default function Orders() {
                     return { data: found.items, total: found.total_count, success: true };
                 }}
                 columns={[
-                    { title: 'Mã đơn', dataIndex: 'entity_id', search: false, render: (_, r) => <Link to={`/orders/${r.entity_id}`}>#{r.entity_id}</Link> },
+                    { title: 'Mã đơn', dataIndex: 'entity_id', search: false, render: (_, r) => <Link to={`/sales/orders/${r.entity_id}`}>#{r.entity_id}</Link> },
                     { title: 'Ngày đặt', dataIndex: 'created_at', search: false, render: (_, r) => time(r.created_at) },
                     {
                         title: 'Ngày đặt', dataIndex: 'day', valueType: 'dateRange', hideInTable: true,

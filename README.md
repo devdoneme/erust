@@ -334,11 +334,28 @@ Without that variable the test is skipped.
 
     cd admin && npm ci && npm run build      # into public/assets/admin
 
-`npm run dev` serves it with live reload. Screens follow the account's ACL resources; `Magento_Theme::theme` opens the theme editor.
+`npm run dev` serves it with live reload. Screens follow the account's ACL resources; `Magento_Theme::theme` opens the theme editor. The menu has Magento's groups; addresses from before still lead to their screens.
+
+Each account chooses its own theme, colour and menu layout under *Tài khoản của tôi → Thiết lập giao diện* (`PUT /api/v1/admin/account/layout`).
+
+## System menu
+
+Under `/admin/system`, with `/api/v1/admin/system` behind it:
+
+- Import and export of products, customers, stock and tax rates as CSV, with a check that saves nothing. All rows of a file or none. Tax files have Magento's columns, but only rates for whole countries.
+- Import and export at set times, in `storage/exchange`. A file that was read is renamed. Needs `schedule:work`, which has to see the same folder as the server.
+- Caches, indexes, and work in the background (`operations`). A server that stops in the middle leaves a failed entry, and nothing of an import.
+- The action log: every change, sign-in and export through the admin's side of the API, also refused ones, with who, where and the address it came from. Behind a proxy that is the proxy's. What was sent is not kept. `schedule:work` moves entries older than 60 days into a CSV for each month.
+- Notices about failed work, locked accounts and marketplace orders that could not be read.
+- Events for marketplaces, the webhooks they send, and a report for support without keys or customers' data.
+
+Search synonyms are under *Tiếp thị*. They work with PostgreSQL, Meilisearch and OpenSearch; Meilisearch has one index and gets those of all store views.
+
+Adobe's own services (Commerce Services Connector, Admin UI SDK) and the Amasty extensions are left out.
 
 ## Accounts, roles and integrations
 
-`/admin/access` manages admin accounts and roles, `/admin/integrations` the keys of other systems. The resources to choose from are in `config/acl.json`. Changes ask for one's own password, nobody can give more access than they have, and one active account with all resources always remains. `admin:create <name> [resources]` still works from the command line.
+Under **Hệ thống**, `/admin/system/permissions` manages admin accounts and roles, `/admin/system/extensions/integrations` the keys of other systems. The resources to choose from are in `config/acl.json`. Changes ask for one's own password, nobody can give more access than they have, and one active account with all resources always remains. `admin:create <name> [resources]` still works from the command line.
 
 An integration signs its requests with OAuth 1.0a (HMAC-SHA256), as with Magento, so existing clients work with new keys. With a callback URL, activating it posts the keys there, and it fetches its token from `/oauth/token/request` and `/oauth/token/access` within five minutes. The access token alone is accepted as a bearer token only with `oauth/consumer/enable_integration_as_bearer`. OAuth needs the secrets themselves, so they are in the `integrations` table as they are: protect the database and its backups.
 
@@ -385,8 +402,8 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | CatalogRule | partial: four actions, SKU and category conditions |
 | Invoice, Shipment | partial: per item, tracking numbers, email; no PDF |
 | Creditmemo | partial: per item, offline, adjustments, email |
-| Cron | partial: expired tokens, idle carts (`cargo run -- schedule:work`) |
-| Search | partial: PostgreSQL full-text index, updated on save (`/V1/search`, GraphQL) |
+| Cron | partial: fixed tasks (`cargo run -- schedule:work`), failures become notices |
+| Search | partial: synonyms, PostgreSQL full-text index, updated on save (`/V1/search`, GraphQL) |
 | OpenSearch | partial: product search, `cargo run -- indexer:reindex`, PostgreSQL fallback |
 | CMS pages, blocks, Variable | partial: plain text, variables; no widgets or page builder |
 | UrlRewrite | partial: managed by hand; none are generated from names |
@@ -395,19 +412,19 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | CheckoutAgreements, GiftMessage | partial: agreements at checkout, gift messages API only |
 | Sales order tools | partial: search, hold, comments |
 | Reports | partial: sales by day, bestsellers, low stock |
-| ImportExport | partial: product CSV with six columns |
+| ImportExport | partial: products (six columns), customers, stock, tax rates; no images, no deleting by file |
 | Sitemap, Robots, Rss | partial: generated on request, new products feed |
 | Directory countries | partial: 40 countries, no regions |
 | Downloadable and virtual products | partial: no separately priced links or file samples |
 | Shopee, TikTok Shop, Lazada (erust's own) | stock, prices and orders (above); not yet tried with the real ones |
 | Point of sale (erust's own) | registers, sessions, sales, returns, discounts, parked sales, customers, stock per shop, reports (above) |
 | Inventory (MSI) | partial: places, reservations, safety stock (above); the web sells from one place |
-| Swatches, Weee, Msrp, Vault, Persistent, Multishipping, Captcha, TwoFactorAuth, LoginAsCustomer, media gallery, async/bulk API | not started |
+| Swatches, Weee, Msrp, Vault, Persistent, Multishipping, Captcha, TwoFactorAuth, LoginAsCustomer, media gallery, async/bulk REST API | not started |
 | Adobe Commerce modules (Rma, Reward, GiftCard, Staging, ...) | not started |
 | Review, Wishlist, Newsletter | partial: API only, erust paths |
 | Address book, password reset | partial: API only |
 | Transactional email | partial: order confirmation, invoice, shipment, refund, password reset (`cargo run -- queue:work`) |
-| Other indexers | partial: catalog rule prices; category products is a live view |
+| Other indexers | partial: catalog rule prices, search words; category products is a live view |
 | GraphQL | partial (above) |
 | Storefront | partial: catalog, search, product, cart, checkout pages |
 | Admin UI | `/admin`: orders, catalogue, stock, channels, promotions, customers, tills, themes, settings |

@@ -48,10 +48,28 @@ type Document = (i64, i64, String, Option<String>, String, Option<i64>, Option<i
 /// Sends what has changed. Failures are logged; the queue keeps the products.
 pub async fn flush() {
     if configured() {
-        if let Err(error) = drain().await {
+        if let Err(error) = send_waiting().await {
             eprintln!("catalog not indexed: {}", error.1);
         }
     }
+}
+
+/// Synonyms, which Meilisearch applies by itself. There is one
+/// index for all store views, so it gets the words of all of them.
+pub async fn send_words() -> ApiResult<()> {
+    let groups: Vec<(String,)> = sqlx::query_as("SELECT words FROM search_synonyms ORDER BY id").fetch_all(pool()?).await?;
+    let mut synonyms = serde_json::Map::new();
+    for (group,) in &groups {
+        let words: Vec<String> = group.split(',').map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect();
+        for word in &words {
+            let known = synonyms.entry(word.clone()).or_insert_with(|| json!([]));
+            if let Some(known) = known.as_array_mut() {
+                known.extend(words.iter().filter(|w| *w != word).map(|w| json!(w)));
+            }
+        }
+    }
+    send(reqwest::Method::PATCH, "/settings", &json!({ "synonyms": synonyms }), 10).await?;
+    Ok(())
 }
 
 /// Queues every product and sends them (`cargo run -- catalog:reindex`).
@@ -63,13 +81,15 @@ pub async fn reindex() -> ApiResult<i64> {
         "pagination": { "maxTotalHits": 10_000 },
         "faceting": { "maxValuesPerFacet": 200, "sortFacetValuesBy": { "*": "count" } },
     }), 10).await?;
+    send_words().await?;
     sqlx::query("INSERT INTO catalog_index_queue (product_id) SELECT id FROM products ON CONFLICT DO NOTHING")
         .execute(pool()?)
         .await?;
-    drain().await
+    send_waiting().await
 }
 
-async fn drain() -> ApiResult<i64> {
+/// Sends the queue.
+pub async fn send_waiting() -> ApiResult<i64> {
     let mut sent = 0;
     loop {
         let mut tx = pool()?.begin().await?;

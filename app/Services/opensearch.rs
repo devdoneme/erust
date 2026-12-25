@@ -147,13 +147,17 @@ pub async fn search(term: &str, limit: i64, offset: i64) -> ApiResult<(Vec<i64>,
     }
     let store = super::store::current().await?;
     // `multi_match` treats the term as words, never as query syntax.
+    let ways: Vec<Value> = super::search::phrases(term)
+        .await?
+        .into_iter()
+        .map(|way| json!({ "multi_match": {
+            "query": way, "type": "bool_prefix", "operator": "and", "fields": ["sku^5", "name^3", "attributes"],
+        }}))
+        .collect();
     let query = json!({
         "from": offset, "size": limit, "_source": false,
         "query": { "bool": {
-            "must": { "multi_match": {
-                "query": term, "type": "bool_prefix", "operator": "and",
-                "fields": ["sku^5", "name^3", "attributes"],
-            }},
+            "must": { "bool": { "should": ways, "minimum_should_match": 1 } },
             "filter": [{ "term": { "status": 1 } }, { "term": { "store_id": store.id } }],
         }},
     });

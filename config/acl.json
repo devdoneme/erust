@@ -23,9 +23,7 @@
     { "id": "Magento_Catalog::categories", "title": "Danh mục" },
     { "id": "Erust_Pos::stock", "title": "Nhập, chuyển và kiểm kho" },
     { "id": "Magento_CatalogInventory::cataloginventory", "title": "Báo cáo sắp hết hàng" },
-    { "id": "Erust_Channels::channels", "title": "Kênh bán (sàn)" },
-    { "id": "Magento_ImportExport::import", "title": "Nhập dữ liệu" },
-    { "id": "Magento_ImportExport::export", "title": "Xuất dữ liệu" }
+    { "id": "Erust_Channels::channels", "title": "Kênh bán (sàn)" }
   ] },
   { "title": "Khách hàng", "children": [
     { "id": "Magento_Customer::manage", "title": "Khách hàng" },
@@ -35,6 +33,7 @@
     { "id": "Magento_CatalogRule::promo_catalog", "title": "Giảm giá sản phẩm" },
     { "id": "Magento_SalesRule::quote", "title": "Khuyến mãi giỏ hàng" },
     { "id": "Magento_Review::reviews_all", "title": "Đánh giá" },
+    { "id": "Magento_Search::synonyms", "title": "Từ đồng nghĩa khi tìm kiếm" },
     { "id": "Magento_UrlRewrite::urlrewrite", "title": "Chuyển hướng địa chỉ" }
   ] },
   { "title": "Nội dung", "children": [
@@ -50,6 +49,7 @@
   { "title": "Cấu hình", "children": [
     { "id": "Magento_Config::config", "title": "Cấu hình chung" },
     { "id": "Magento_Backend::store", "title": "Cửa hàng và website" },
+    { "id": "Magento_Tax::manage_tax", "title": "Thuế suất" },
     { "id": "Magento_Shipping::config_shipping", "title": "Bảng phí vận chuyển" },
     { "id": "Magento_CurrencySymbol::currency_rates", "title": "Tỷ giá" },
     { "id": "Magento_CheckoutAgreements::checkoutagreement", "title": "Điều khoản mua hàng" }
@@ -58,6 +58,15 @@
     { "id": "Magento_User::acl_users", "title": "Tài khoản quản trị" },
     { "id": "Magento_User::acl_roles", "title": "Vai trò" },
     { "id": "Magento_Integration::integrations", "title": "Tích hợp" },
-    { "id": "Magento_Backend::cache", "title": "Bộ nhớ đệm" }
+    { "id": "Magento_ImportExport::import", "title": "Nhập dữ liệu" },
+    { "id": "Magento_ImportExport::export", "title": "Xuất dữ liệu" },
+    { "id": "Magento_ImportExport::history", "title": "Lịch sử nhập" },
+    { "id": "Magento_Backend::cache", "title": "Bộ nhớ đệm" },
+    { "id": "Magento_Indexer::index", "title": "Chỉ mục" },
+    { "id": "Magento_AsynchronousOperations::system_magento_logging_bulk_operations", "title": "Tác vụ hàng loạt" },
+    { "id": "Magento_AdminNotification::show_list", "title": "Thông báo" },
+    { "id": "Erust_System::action_log", "title": "Nhật ký thao tác" },
+    { "id": "Erust_System::events", "title": "Sự kiện và webhook" },
+    { "id": "Erust_System::report", "title": "Báo cáo hệ thống" }
   ] }
 ]

@@ -25,7 +25,7 @@ export default function Themes() {
                             {t.name}{t.version && ` · bản ${t.version}`}{t.parent && ` · dựa trên ${t.parent}`}
                         </Typography.Paragraph>
                         {t.error ? <Alert type="error" title="Theme bị lỗi" description={t.error} /> : (
-                            <Link to={`/themes/${t.name}`}><Button type={t.active ? 'primary' : 'default'}>{t.active ? 'Chỉnh sửa' : 'Xem thử và chỉnh'}</Button></Link>
+                            <Link to={`/content/themes/${t.name}`}><Button type={t.active ? 'primary' : 'default'}>{t.active ? 'Chỉnh sửa' : 'Xem thử và chỉnh'}</Button></Link>
                         )}
                     </ProCard>
                 ))}

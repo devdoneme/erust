@@ -38,6 +38,11 @@ pub fn put(key: String, value: &Value) {
     map.insert(key, (Instant::now(), value.clone()));
 }
 
+/// How many entries there are, and how many seconds they are good for.
+pub fn state() -> (usize, u64) {
+    (entries().len(), lifetime().as_secs())
+}
+
 pub fn flush() {
     entries().clear();
 }

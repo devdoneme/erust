@@ -9,7 +9,7 @@ use super::{emails, ApiError, ApiResult};
 use crate::models::product::money;
 
 /// Digits only, with an optional leading +, so one number has one spelling.
-fn phone(text: &str) -> Option<String> {
+pub fn phone(text: &str) -> Option<String> {
     let kept: String = text.chars().filter(|c| c.is_ascii_digit() || *c == '+').collect();
     let digits = kept.strip_prefix('+').unwrap_or(&kept);
     ((6..=15).contains(&digits.len()) && !digits.contains('+')).then_some(kept)
@@ -137,6 +137,15 @@ pub async fn unpark(id: i64) -> ApiResult<Value> {
         .await?
         .ok_or_else(|| ApiError::not_found("The parked sale has already been taken."))?;
     Ok(serde_json::from_str(&content).unwrap_or_default())
+}
+
+/// Throws away a parked sale nobody will take.
+pub async fn discard(id: i64) -> ApiResult<()> {
+    let gone = sqlx::query("DELETE FROM pos_parked WHERE id = $1").bind(id).execute(pool()?).await?;
+    if gone.rows_affected() == 0 {
+        return Err(ApiError::not_found("The parked sale has already been taken."));
+    }
+    Ok(())
 }
 
 /// The latest sales; `q` is a receipt number, or part of a phone number or email.

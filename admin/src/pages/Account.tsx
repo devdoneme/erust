@@ -1,22 +1,27 @@
 import { useEffect, useState } from 'react';
 import { PageContainer, ProCard, ProForm, ProFormText } from '@ant-design/pro-components';
 import { Alert, App, Spin } from 'antd';
+import { useSearchParams } from 'react-router-dom';
 import { get, message as text, put } from '../api';
 import { explained, OwnPassword } from '../access';
+import LayoutSettings from './LayoutSettings';
 
 interface Me { username: string; firstname: string; lastname: string; email?: string; role: string }
 
 export default function Account() {
     const { message } = App.useApp();
     const [form] = ProForm.useForm();
+    const [params, setParams] = useSearchParams();
+    const tab = params.get('tab') === 'layout' ? 'layout' : 'profile';
     const [me, setMe] = useState<Me>();
     const [error, setError] = useState('');
     useEffect(() => { get<Me>('v1/admin/account').then(setMe, (e) => setError(text(e))); }, []);
     if (error) return <PageContainer title="Tài khoản của tôi"><Alert type="error" title={error} /></PageContainer>;
     if (!me) return <Spin style={{ display: 'block', margin: '80px auto' }} />;
     return (
-        <PageContainer title="Tài khoản của tôi" subTitle={`${me.username} · ${me.role}`}>
-            <ProCard style={{ maxWidth: 560 }}>
+        <PageContainer title="Tài khoản của tôi" subTitle={`${me.username} · ${me.role}`} tabActiveKey={tab} onTabChange={(key) => setParams(key === 'layout' ? { tab: key } : {})}
+            tabList={[{ key: 'profile', tab: 'Thông tin và mật khẩu' }, { key: 'layout', tab: 'Thiết lập giao diện' }]}>
+            {tab === 'layout' ? <LayoutSettings /> : <ProCard style={{ maxWidth: 560 }}>
                 <ProForm form={form} initialValues={me} submitter={{ searchConfig: { submitText: 'Lưu' }, resetButtonProps: false }} onFinish={async (values) => {
                     try {
                         await put('v1/admin/account', values);
@@ -32,7 +37,7 @@ export default function Account() {
                     <ProFormText.Password name="password" label="Mật khẩu mới" extra="Bỏ trống để giữ mật khẩu cũ. Từ 8 ký tự, có cả chữ và số" rules={[{ min: 8 }]} fieldProps={{ autoComplete: 'new-password' }} />
                     <OwnPassword />
                 </ProForm>
-            </ProCard>
+            </ProCard>}
         </PageContainer>
     );
 }

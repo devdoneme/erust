@@ -3,7 +3,7 @@ use larust_support::auth::{hash_password, verify_password};
 use larust_support::orm::{pool, sqlx};
 
 use super::token::{digest, now};
-use super::{acl, ApiError, ApiResult};
+use super::{acl, audit, notices, ApiError, ApiResult};
 
 pub const ALL: &str = "Magento_Backend::all";
 
@@ -106,15 +106,19 @@ async fn check_password(username: &str, password: String) -> ApiResult<Option<i6
     let most = number("admin/security/lockout_failures", 6).await?;
     if most > 0 {
         let minutes = number("admin/security/lockout_threshold", 30).await?;
-        sqlx::query(
+        let (locked,): (i64,) = sqlx::query_as(
             "UPDATE admin_users SET locked_until = CASE WHEN failures + 1 >= $1 THEN $2 ELSE locked_until END, \
-             failures = CASE WHEN failures + 1 >= $1 THEN 0 ELSE failures + 1 END WHERE id = $3",
+             failures = CASE WHEN failures + 1 >= $1 THEN 0 ELSE failures + 1 END WHERE id = $3 RETURNING (locked_until > unixepoch())::INT::BIGINT",
         )
         .bind(most)
         .bind(now() + minutes * 60)
         .bind(id)
-        .execute(pool()?)
+        .fetch_one(pool()?)
         .await?;
+        if locked == 1 {
+            let text = format!("Khóa {minutes} phút sau {most} lần nhập sai mật khẩu.");
+            notices::add(notices::CRITICAL, &format!("Tài khoản {} bị tạm khóa", username.trim()), &text).await;
+        }
     }
     Ok(None)
 }
@@ -152,7 +156,14 @@ pub async fn check_new_password(id: Option<i64>, password: &str) -> ApiResult<()
 }
 
 pub async fn issue_token(username: &str, password: String) -> ApiResult<String> {
-    let id = check_password(username, password).await?.ok_or_else(|| ApiError::unauthorized(DENIED))?;
+    let found = check_password(username, password).await?;
+    // Only names that exist: people also type their password there.
+    let known: Option<(String,)> =
+        sqlx::query_as("SELECT username::TEXT FROM admin_users WHERE username = $1").bind(username.trim()).fetch_optional(pool()?).await?;
+    if let Some((name,)) = &known {
+        audit::sign_in(name, found.is_some());
+    }
+    let id = found.ok_or_else(|| ApiError::unauthorized(DENIED))?;
     sqlx::query("UPDATE admin_users SET last_login_at = $1, logins = logins + 1 WHERE id = $2")
         .bind(now())
         .bind(id)
@@ -189,6 +200,16 @@ pub async fn account(token: &str) -> ApiResult<Option<Account>> {
     .fetch_optional(pool)
     .await?;
     Ok(row.map(|(id, username, resources)| Account { id, username, resources }))
+}
+
+/// What the account chose for its screens, as JSON.
+pub async fn layout(token: &str) -> ApiResult<String> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT u.layout::TEXT FROM admin_tokens t JOIN admin_users u ON u.id = t.admin_id WHERE t.token_hash = $1")
+            .bind(digest(token))
+            .fetch_optional(pool()?)
+            .await?;
+    Ok(row.map_or_else(|| "{}".into(), |(layout,)| layout))
 }
 
 pub async fn resources(token: &str) -> ApiResult<Option<String>> {

@@ -111,7 +111,7 @@ function add(product) {
 const paid = () => METHODS.reduce((sum, m) => sum + Number($(m).value), 0);
 
 function draw() {
-    fill('lines', ...cart.map((line) => {
+    const lines = cart.map((line) => {
         const qty = el('input', '', { type: 'number', min: 1, value: line.qty });
         qty.setAttribute('aria-label', t('Quantity of {0}', line.name));
         qty.addEventListener('change', () => {
@@ -125,7 +125,15 @@ function draw() {
         remove.setAttribute('aria-label', t('Remove {0}', line.name));
         const priced = quoted?.items.find((i) => i.sku === line.sku);
         return row(line.name, qty, num(priced ? amount(priced.price) : ''), remove);
-    }));
+    });
+    if (!cart.length) {
+        // Says what to do, rather than an empty box.
+        const hint = el('td', t('Scan a product or pick one from the search results.'), { colSpan: 4, className: 'empty' });
+        const empty = el('tr');
+        empty.append(hint);
+        lines.push(empty);
+    }
+    fill('lines', ...lines);
     const rows = [];
     if (quoted) {
         rows.push(row(t('Subtotal'), num(amount(quoted.subtotal))));
@@ -141,6 +149,7 @@ function draw() {
     $('charge').disabled = !quoted;
     $('exact').disabled = !quoted;
     $('park').disabled = !cart.length;
+    $('clear').disabled = !cart.length;
     $('customer-name').textContent = customer?.name ?? '';
     $('customer-chosen').hidden = !customer;
     $('customer-pick').hidden = Boolean(customer);
@@ -269,16 +278,36 @@ onClick('customer-remove', () => choose(null));
 async function showParked() {
     const parked = await api(`registers/${register.id}/parked`);
     $('parked').hidden = !parked.length;
-    fill('parked-list', ...parked.map((p) => button(`${p.label}, ${time(p.created_at)}`, async () => {
-        if (cart.length) throw new Error(t('Finish or park the current sale first.'));
-        try {
-            restore(await api(`parked/${p.id}/take`, {}));
-        } finally {
+    fill('parked-list', ...parked.map((p) => {
+        const take = button(`${p.label}, ${time(p.created_at)}`, async () => {
+            if (cart.length) throw new Error(t('Finish or park the current sale first.'));
+            try {
+                restore(await api(`parked/${p.id}/take`, {}));
+            } finally {
+                await showParked();
+            }
+            changed();
+        });
+        const discard = button(t('Discard'), async () => {
+            if (!confirm(t('Discard this parked sale?'))) return;
+            await api(`parked/${p.id}/discard`, {});
             await showParked();
-        }
-        changed();
-    })));
+            say(t('The parked sale is discarded.'));
+        });
+        return row2(take, discard);
+    }));
 }
+// A parked sale and its discard button, side by side.
+function row2(...items) {
+    const box = el('div', '', { className: 'parked-row' });
+    box.append(...items);
+    return box;
+}
+onClick('clear', () => {
+    if (!confirm(t('Clear this sale and start again?'))) return;
+    clearSale();
+    say(t('The sale is cleared.'));
+});
 onClick('park', async () => {
     const label = customer?.name || cart.map((l) => `${l.qty} x ${l.name}`).join(', ').slice(0, 50);
     await api(`registers/${register.id}/parked`, { label, content: { cart, customer, fields: fields() } });
@@ -304,6 +333,7 @@ onSubmit('find', () => findSale($('order').value));
 onSubmit('give-back', async () => {
     const items = [...$('returnable').querySelectorAll('input')]
         .map((i) => ({ order_item_id: Number(i.dataset.item), qty: Number(i.value) })).filter((i) => i.qty > 0);
+    if (!items.length) throw new Error(t('Enter a quantity for at least one item to return.'));
     const before = returning.refunds.length;
     const receipt = await api(`sessions/${sessionId}/refunds`, {
         request_id: returnId, order_id: returning.order_id, items, method: $('payout').value, restock: $('restock').checked,

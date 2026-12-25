@@ -634,7 +634,7 @@ async fn in_database(q: &Query) -> ApiResult<Value> {
         }
     }
     if !q.q.is_empty() {
-        texts.push(super::search::match_query(&q.q).unwrap_or_default());
+        texts.push(super::search::match_query(&q.q).await?.unwrap_or_default());
         sql.push_str(&format!(
             " AND p.id IN (SELECT m.product_id FROM product_search m WHERE m.store_id = 0 \
              AND m.document @@ to_tsquery('shop', ${}))",

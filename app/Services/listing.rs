@@ -77,7 +77,7 @@ pub async fn find(w: &Wanted) -> ApiResult<(Vec<Value>, i64)> {
         format!("${}", texts.len() + 2)
     };
     if !w.q.trim().is_empty() {
-        let words = next(search::match_query(&w.q).unwrap_or_default());
+        let words = next(search::match_query(&w.q).await?.unwrap_or_default());
         // A variant's SKU or colour finds its product.
         sql.push_str(&format!(
             " AND p.id IN (SELECT COALESCE(r.parent_id, m.product_id) FROM product_search m \

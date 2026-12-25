@@ -10,7 +10,7 @@ interface User {
 }
 interface Role { id: number; name: string; resources: string[]; users: number }
 
-function Users({ users, roles, reload }: { users: User[]; roles: Role[]; reload: () => Promise<void> }) {
+function Users({ users, roles, reload, locked }: { locked: boolean; users: User[]; roles: Role[]; reload: () => Promise<void> }) {
     const { message } = App.useApp();
     const act = async (path: string, done: string) => {
         try {
@@ -55,7 +55,8 @@ function Users({ users, roles, reload }: { users: User[]; roles: Role[]; reload:
         </ModalForm>
     );
     return (
-        <ProTable<User> rowKey="id" search={false} options={false} pagination={false} scroll={{ x: 'max-content' }} dataSource={users} toolBarRender={() => [form()]}
+        <ProTable<User> rowKey="id" search={false} options={false} pagination={false} scroll={{ x: 'max-content' }} dataSource={users} toolBarRender={() => (locked ? [] : [form()])}
+            locale={{ emptyText: locked ? 'Không có tài khoản nào đang bị khóa' : undefined }}
             columns={[
                 { title: 'Tên đăng nhập', render: (_, u) => <Space>{u.username}{u.is_self && <Tag>Bạn</Tag>}</Space> },
                 { title: 'Họ tên', render: (_, u) => `${u.lastname} ${u.firstname}`.trim() || '—' },
@@ -141,11 +142,12 @@ function Roles({ roles, reload }: { roles: Role[]; reload: () => Promise<void> }
     );
 }
 
-export default function Access() {
+const TITLES = { users: 'Tất cả tài khoản', locked: 'Tài khoản bị khóa', roles: 'Vai trò' };
+
+export default function Access({ show }: { show: keyof typeof TITLES }) {
     const [users, setUsers] = useState<User[]>([]);
     const [roles, setRoles] = useState<Role[]>();
     const [error, setError] = useState('');
-    const [tab, setTab] = useState(may(ACL.users) ? 'users' : 'roles');
     const reload = async () => {
         try {
             const [r, u] = await Promise.all([get<Role[]>('v1/admin/roles'), may(ACL.users) ? get<User[]>('v1/admin/users') : []]);
@@ -156,14 +158,12 @@ export default function Access() {
         }
     };
     useEffect(() => { void reload(); }, []);
-    if (error) return <PageContainer title="Tài khoản và quyền"><Alert type="error" title={error} /></PageContainer>;
+    if (error) return <PageContainer title={TITLES[show]}><Alert type="error" title={error} /></PageContainer>;
     if (!roles) return <Spin style={{ display: 'block', margin: '80px auto' }} />;
     return (
-        <PageContainer title="Tài khoản và quyền" tabActiveKey={tab} onTabChange={setTab} tabList={[
-            ...(may(ACL.users) ? [{ key: 'users', tab: 'Tài khoản' }] : []),
-            ...(may(ACL.roles) ? [{ key: 'roles', tab: 'Vai trò' }] : []),
-        ]}>
-            {tab === 'users' ? <Users users={users} roles={roles} reload={reload} /> : <Roles roles={roles} reload={reload} />}
+        <PageContainer title={TITLES[show]}>
+            {show === 'roles' ? <Roles roles={roles} reload={reload} />
+                : <Users locked={show === 'locked'} users={show === 'locked' ? users.filter((u) => u.locked_until) : users} roles={roles} reload={reload} />}
         </PageContainer>
     );
 }

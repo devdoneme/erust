@@ -404,6 +404,30 @@ pub async fn save_account(headers: HeaderMap, Json(p): Json<Profile>) -> ApiResu
     Ok(Json(true))
 }
 
+/// PUT /admin/account/layout - what Ant Design Pro's settings drawer offers,
+/// kept with the account. It opens nothing, so no password is asked for.
+pub async fn save_layout(headers: HeaderMap, Json(layout): Json<Value>) -> ApiResult<Json<bool>> {
+    let me = myself(&headers).await?;
+    let given = layout.as_object().ok_or_else(|| bad("The layout must be an object."))?;
+    let one_of = |value: &Value, all: &[&str]| value.as_str().is_some_and(|v| all.contains(&v));
+    for (name, value) in given {
+        let good = match name.as_str() {
+            "navTheme" => one_of(value, &["light", "realDark"]),
+            "layout" => one_of(value, &["side", "top", "mix"]),
+            "siderMenuType" => one_of(value, &["sub", "group"]),
+            "contentWidth" => one_of(value, &["Fluid", "Fixed"]),
+            "colorPrimary" => value.as_str().and_then(|v| v.strip_prefix('#')).is_some_and(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit())),
+            "fixedHeader" | "fixSiderbar" | "splitMenus" | "colorWeak" | "header" | "footer" | "menu" | "menuHeader" => value.is_boolean(),
+            _ => false,
+        };
+        if !good {
+            return Err(bad(format!("{name:?} is not a valid layout setting.")));
+        }
+    }
+    sqlx::query("UPDATE admin_users SET layout = $1::JSONB WHERE id = $2").bind(layout.to_string()).bind(me.id).execute(pool()?).await?;
+    Ok(Json(true))
+}
+
 // --- integrations ---
 
 /// GET /admin/integrations - without their keys.

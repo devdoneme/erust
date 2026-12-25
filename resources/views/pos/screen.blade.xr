@@ -75,7 +75,10 @@
                     </div>
                     <button class="main" id="charge" data-t disabled>Take payment (F9)</button>
                 </form>
-                <p><button id="park" data-t disabled>Park this sale</button></p>
+                <p>
+                    <button type="button" id="park" data-t disabled>Park this sale</button>
+                    <button type="button" id="clear" data-t disabled>Clear sale</button>
+                </p>
             </div>
         </section>
 

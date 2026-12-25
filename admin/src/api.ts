@@ -1,11 +1,14 @@
 import dayjs from 'dayjs';
 
+import type { Layout } from './layout';
+
 export interface Session {
     username: string;
     resources: string[];
     csrf: string;
     base_currency: string;
     store_name: string;
+    layout: Layout;
 }
 
 let session: Session;
@@ -21,15 +24,15 @@ function toLogin(): never {
 
 type Query = Record<string, unknown>;
 
-async function send<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
+async function send<T>(method: string, path: string, body?: unknown, query?: Query, type = 'application/json'): Promise<T> {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(query ?? {})) {
         if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
     }
     const response = await fetch(`/admin/api/${path}${search.size ? `?${search}` : ''}`, {
         method,
-        headers: { 'content-type': 'application/json', 'X-CSRF-TOKEN': session?.csrf ?? '' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: { 'content-type': type, 'X-CSRF-TOKEN': session?.csrf ?? '' },
+        body: body === undefined ? undefined : type === 'text/csv' ? String(body) : JSON.stringify(body),
     });
     if (response.status === 401 || response.status === 419) toLogin();
     const text = await response.text();
@@ -50,6 +53,9 @@ export const get = <T>(path: string, query?: Query) => send<T>('GET', path, unde
 export const post = <T>(path: string, body: unknown = {}) => send<T>('POST', path, body);
 export const put = <T>(path: string, body: unknown = {}) => send<T>('PUT', path, body);
 export const del = <T>(path: string, body?: unknown) => send<T>('DELETE', path, body);
+
+/** A CSV file as it is. */
+export const upload = <T>(path: string, query: Query, csv: string) => send<T>('POST', path, csv, query, 'text/csv');
 
 export async function start(): Promise<Session> {
     session = await get<Session>('session');
@@ -109,5 +115,18 @@ export const ACL = {
     roles: 'Magento_User::acl_roles',
     integrations: 'Magento_Integration::integrations',
     reports: 'Magento_Reports::report',
+    import: 'Magento_ImportExport::import',
+    export: 'Magento_ImportExport::export',
+    history: 'Magento_ImportExport::history',
+    tax: 'Magento_Tax::manage_tax',
+    cache: 'Magento_Backend::cache',
+    index: 'Magento_Indexer::index',
+    bulk: 'Magento_AsynchronousOperations::system_magento_logging_bulk_operations',
+    notices: 'Magento_AdminNotification::show_list',
+    variables: 'Magento_Variable::variable',
+    synonyms: 'Magento_Search::synonyms',
+    actionLog: 'Erust_System::action_log',
+    events: 'Erust_System::events',
+    report: 'Erust_System::report',
     lowStock: 'Magento_CatalogInventory::cataloginventory',
 };

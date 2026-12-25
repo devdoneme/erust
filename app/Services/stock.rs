@@ -264,6 +264,30 @@ pub async fn transfer(wanted: &Move, username: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// Sets what is really there. The product has to be locked.
+pub async fn set_counted(
+    tx: &mut Tx<'_>, place: i64, (id, sku): (i64, &str), qty: i64, reason: &str, username: &str,
+) -> ApiResult<()> {
+    let (had,): (i64,) = sqlx::query_as(
+        "SELECT COALESCE((SELECT on_hand FROM inventory_levels WHERE variant_id = $1 AND location_id = $2), 0)",
+    )
+    .bind(id)
+    .bind(place)
+    .fetch_one(&mut **tx)
+    .await?;
+    let more = qty - had;
+    if more > 0 {
+        let reference = log(tx, id, (None, Some(place)), more, reason, username).await?;
+        add(tx, place, id, more, "adjustment", &reference).await?;
+    } else if more < 0 {
+        let reference = log(tx, id, (Some(place), None), -more, reason, username).await?;
+        if !take(tx, place, id, -more, "adjustment", &reference).await? {
+            return Err(ApiError::bad_request(format!("More of {sku} is set aside for orders.")));
+        }
+    }
+    Ok(())
+}
+
 /// Sets what was counted, goods set aside for orders included, and records
 /// the differences.
 pub async fn count(wanted: &Count, username: &str) -> ApiResult<()> {
@@ -271,23 +295,7 @@ pub async fn count(wanted: &Count, username: &str) -> ApiResult<()> {
     let place = location(&wanted.location).await?;
     let (mut tx, found) = begin(&wanted.items).await?;
     for (id, item) in found {
-        let (had,): (i64,) = sqlx::query_as(
-            "SELECT COALESCE((SELECT on_hand FROM inventory_levels WHERE variant_id = $1 AND location_id = $2), 0)",
-        )
-        .bind(id)
-        .bind(place)
-        .fetch_one(&mut *tx)
-        .await?;
-        let more = item.qty - had;
-        if more > 0 {
-            let reference = log(&mut tx, id, (None, Some(place)), more, &wanted.reason, username).await?;
-            add(&mut tx, place, id, more, "adjustment", &reference).await?;
-        } else if more < 0 {
-            let reference = log(&mut tx, id, (Some(place), None), -more, &wanted.reason, username).await?;
-            if !take(&mut tx, place, id, -more, "adjustment", &reference).await? {
-                return Err(ApiError::bad_request(format!("More of {} is set aside for orders.", item.sku)));
-            }
-        }
+        set_counted(&mut tx, place, (id, &item.sku), item.qty, &wanted.reason, username).await?;
     }
     tx.commit().await?;
     Ok(())

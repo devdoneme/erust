@@ -196,11 +196,24 @@ fn merge(into: &mut Value, from: Value) {
 
 type Cached = HashMap<String, (Instant, Arc<Theme>)>;
 
+fn loaded() -> std::sync::MutexGuard<'static, Cached> {
+    static CACHE: OnceLock<Mutex<Cached>> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How many themes are kept ready.
+pub fn cached() -> usize {
+    loaded().len()
+}
+
+pub fn flush() {
+    loaded().clear();
+}
+
 /// The theme, read again when a file changed. A mistake made in one while the
 /// shop runs is logged and the last good version stays.
 pub fn get(name: &str) -> Result<Arc<Theme>, String> {
-    static CACHE: OnceLock<Mutex<Cached>> = OnceLock::new();
-    let mut cache = CACHE.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = loaded();
     let old = match cache.get(name) {
         Some((checked, theme)) if checked.elapsed() < CHECK_EVERY => return Ok(theme.clone()),
         Some((_, theme)) if theme.stamp == stamp(&theme.chain) => Some((theme.clone(), true)),

@@ -74,7 +74,7 @@ export function Resources({ value = [], onChange, groups }: { value?: string[]; 
             <Radio.Group value={all} onChange={(e) => onChange?.(e.target.value ? [ALL] : [])}
                 options={[{ value: true, label: 'Toàn quyền', disabled: !full }, { value: false, label: 'Chọn từng quyền' }]} />
             {!all && groups.length > 0 && (
-                <div style={{ maxHeight: 320, overflow: 'auto', border: '1px solid #d9d9d9', borderRadius: 6, padding: 8 }}>
+                <div style={{ maxHeight: 320, overflow: 'auto', border: '1px solid rgba(128, 128, 128, 0.35)', borderRadius: 6, padding: 8 }}>
                     <Tree checkable selectable={false} defaultExpandAll checkedKeys={value}
                         treeData={groups.map((g) => ({
                             key: g.title, title: g.title,

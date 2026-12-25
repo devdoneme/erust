@@ -2,7 +2,7 @@ use larust_http::axum::http::{header, HeaderMap, StatusCode};
 
 use crate::services::admin::{self, Account};
 use crate::services::oauth::{self, Integration};
-use crate::services::{acl, ApiError, ApiResult};
+use crate::services::{acl, audit, ApiError, ApiResult};
 
 const DENIED: &str = "The consumer isn't authorized to access this resource.";
 
@@ -15,6 +15,14 @@ pub enum Caller {
 }
 
 impl Caller {
+    pub fn name(&self) -> String {
+        match self {
+            Caller::Server => "api".into(),
+            Caller::Account(a) => a.username.clone(),
+            Caller::Integration(i) => format!("integration: {}", i.name),
+        }
+    }
+
     pub fn resources(&self) -> &str {
         match self {
             Caller::Server => admin::ALL,
@@ -52,11 +60,7 @@ pub async fn caller(headers: &HeaderMap) -> ApiResult<Option<Caller>> {
 
 /// A name for the records: an admin's, an integration's, or `api` for `ADMIN_TOKEN`.
 pub async fn username(headers: &HeaderMap) -> ApiResult<String> {
-    Ok(match caller(headers).await? {
-        Some(Caller::Account(a)) => a.username,
-        Some(Caller::Integration(i)) => format!("integration: {}", i.name),
-        _ => "api".into(),
-    })
+    Ok(caller(headers).await?.map_or_else(|| "api".into(), |c| c.name()))
 }
 
 pub async fn is_admin(headers: &HeaderMap) -> ApiResult<bool> {
@@ -71,7 +75,9 @@ pub async fn authorize(headers: &HeaderMap, resource: &str) -> ApiResult<()> {
 /// Requires someone allowed to use any of `resources`, and says who it is.
 pub async fn allowed(headers: &HeaderMap, resources: &[&str]) -> ApiResult<Caller> {
     let caller = caller(headers).await?.ok_or_else(|| ApiError::unauthorized(DENIED))?;
-    if resources.iter().any(|r| acl::covers(caller.resources(), r)) {
+    let granted = resources.iter().find(|r| acl::covers(caller.resources(), r));
+    audit::note(&caller.name(), granted.or(resources.first()).copied().unwrap_or_default());
+    if granted.is_some() {
         Ok(caller)
     } else {
         Err(ApiError(StatusCode::FORBIDDEN, DENIED.into()))

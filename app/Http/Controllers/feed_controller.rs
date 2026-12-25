@@ -7,10 +7,9 @@ use larust_http::axum::Json;
 use larust_support::orm::{pool, sqlx};
 use larust_support::serde_json::{json, Value};
 
-use crate::controllers::catalog_controller::reindex_product;
-use crate::middleware::admin::authorize;
+use crate::middleware::admin::{authorize, username};
 use crate::services::emails::escape;
-use crate::services::{csv, stock, store, ApiError, ApiResult};
+use crate::services::{exchange, store, ApiError, ApiResult};
 
 fn typed(kind: &'static str, body: String) -> Response {
     ([(header::CONTENT_TYPE, kind)], body).into_response()
@@ -86,7 +85,7 @@ pub async fn rss() -> ApiResult<Response> {
 }
 
 /// ISO 3166-1 alpha-2, alpha-3 and English short name.
-const COUNTRIES: [(&str, &str, &str); 40] = [
+pub(crate) const COUNTRIES: [(&str, &str, &str); 40] = [
     ("AE", "ARE", "United Arab Emirates"), ("AR", "ARG", "Argentina"), ("AT", "AUT", "Austria"),
     ("AU", "AUS", "Australia"), ("BE", "BEL", "Belgium"), ("BR", "BRA", "Brazil"), ("CA", "CAN", "Canada"),
     ("CH", "CHE", "Switzerland"), ("CL", "CHL", "Chile"), ("CN", "CHN", "China"), ("CZ", "CZE", "Czechia"),
@@ -116,144 +115,20 @@ pub async fn country(Path(id): Path<String>) -> ApiResult<Json<Value>> {
         .ok_or_else(|| ApiError::not_found("The country isn't available."))
 }
 
-const COLUMNS: [&str; 6] = ["sku", "product_type", "name", "price", "qty", "product_online"];
-
 /// GET /V1/export/products - the default values of every product.
 pub async fn export(headers: HeaderMap) -> ApiResult<Response> {
     authorize(&headers, "Magento_ImportExport::export").await?;
-    let rows: Vec<(String, String, String, i64, i64, i64)> =
-        sqlx::query_as("SELECT sku, type_id, name, price_cents, online_qty(id), status FROM products ORDER BY id")
-            .fetch_all(pool()?)
-            .await?;
-    let mut out = csv::line(&COLUMNS);
-    for (sku, kind, name, cents, qty, status) in rows {
-        let price = format!("{}.{:02}", cents / 100, cents % 100);
-        out.push_str(&csv::line(&[sku, kind, name, price, qty.to_string(), i64::from(status == 1).to_string()]));
-    }
-    Ok(typed("text/csv; charset=utf-8", out))
-}
-
-struct Row {
-    sku: String,
-    kind: Option<String>,
-    name: Option<String>,
-    cents: Option<i64>,
-    qty: Option<i64>,
-    status: Option<i64>,
-}
-
-fn read_row(header: &[String], record: &[String]) -> Result<Row, String> {
-    if record.len() != header.len() {
-        return Err(format!("{} columns instead of {}", record.len(), header.len()));
-    }
-    // An empty value keeps what the product has.
-    let get = |name: &str| {
-        header.iter().position(|h| h == name).map(|n| record[n].trim()).filter(|v| !v.is_empty()).map(str::to_string)
-    };
-    let sku = get("sku").filter(|s| s.len() <= 64).ok_or("a SKU of at most 64 bytes is required")?;
-    let kind = get("product_type");
-    if kind.as_deref().is_some_and(|k| !crate::models::product::TYPES.contains(&k)) {
-        return Err("unknown product_type".into());
-    }
-    let cents = match get("price").map(|v| v.parse::<f64>()) {
-        None => None,
-        Some(Ok(v)) if (0.0..=1_000_000_000.0).contains(&v) => Some((v * 100.0).round() as i64),
-        Some(_) => return Err("invalid price".into()),
-    };
-    let qty = match get("qty").map(|v| v.parse::<i64>()) {
-        None => None,
-        Some(Ok(v)) if (0..=1_000_000_000).contains(&v) => Some(v),
-        Some(_) => return Err("invalid qty".into()),
-    };
-    let status = match get("product_online").as_deref() {
-        None => None,
-        Some("1") => Some(1),
-        Some("0" | "2") => Some(2),
-        Some(_) => return Err("product_online must be 1 or 0".into()),
-    };
-    Ok(Row { sku, kind, name: get("name"), cents, qty, status })
+    Ok(typed("text/csv; charset=utf-8", exchange::export("products").await?.0))
 }
 
 /// POST /V1/import/products - a CSV body; adds or updates by SKU. All rows are
 /// saved or, when any has an error, none.
 pub async fn import(headers: HeaderMap, body: String) -> ApiResult<Json<Value>> {
     authorize(&headers, "Magento_ImportExport::import").await?;
-    let mut records = csv::parse(&body).map_err(ApiError::bad_request)?.into_iter();
-    let (_, header) = records.next().ok_or_else(|| ApiError::bad_request("The file is empty."))?;
-    if let Some(unknown) = header.iter().find(|h| !COLUMNS.contains(&h.as_str())) {
-        return Err(ApiError::bad_request(format!("Unknown column: {unknown}.")));
+    let mut done = exchange::import("products", &body, false, &username(&headers).await?).await?;
+    if !done.errors.is_empty() {
+        done.errors.truncate(100);
+        return Err(ApiError::bad_request(format!("Nothing was imported. {}.", done.errors.join("; "))));
     }
-    let repeated = (1..header.len()).any(|n| header[..n].contains(&header[n]));
-    if repeated || !header.iter().any(|h| h == "sku") {
-        return Err(ApiError::bad_request("The file needs one sku column and no column twice."));
-    }
-
-    let mut errors = Vec::new();
-    let mut rows: Vec<(usize, Row)> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for (line, record) in records {
-        match read_row(&header, &record) {
-            Ok(row) if !seen.insert(row.sku.clone()) => errors.push(format!("Line {line}: SKU {} is repeated", row.sku)),
-            Ok(row) => rows.push((line, row)),
-            Err(error) => errors.push(format!("Line {line}: {error}")),
-        }
-    }
-
-    let (mut created, mut updated) = (0, 0);
-    let mut changed = Vec::new();
-    let mut tx = pool()?.begin().await?;
-    for (line, row) in &rows {
-        let existing: Option<(i64, String)> = sqlx::query_as("SELECT id, type_id FROM products WHERE sku = $1")
-            .bind(&row.sku)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if let Some((id, kind)) = existing {
-            if row.kind.as_ref().is_some_and(|k| *k != kind) {
-                errors.push(format!("Line {line}: the product type cannot be changed"));
-                continue;
-            }
-            sqlx::query(
-                "UPDATE products SET name = COALESCE($1, name), price_cents = COALESCE($2, price_cents), \
-                 status = COALESCE($3, status) WHERE id = $4",
-            )
-            .bind(&row.name)
-            .bind(row.cents)
-            .bind(row.status)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-            if let Some(qty) = row.qty {
-                stock::set_online(&mut tx, id, qty).await?;
-            }
-            updated += 1;
-        } else {
-            let (Some(name), Some(cents)) = (&row.name, row.cents) else {
-                errors.push(format!("Line {line}: a new product needs a name and a price"));
-                continue;
-            };
-            let (id,): (i64,) = sqlx::query_as(
-                "INSERT INTO products (sku, name, price_cents, status, type_id) VALUES ($1, $2, $3, $4, $5) RETURNING id",
-            )
-            .bind(&row.sku)
-            .bind(name)
-            .bind(cents)
-            .bind(row.status.unwrap_or(1))
-            .bind(row.kind.as_deref().unwrap_or("simple"))
-            .fetch_one(&mut *tx)
-            .await?;
-            stock::set_online(&mut tx, id, row.qty.unwrap_or(0)).await?;
-            created += 1;
-        }
-        changed.push(row.sku.clone());
-    }
-    if !errors.is_empty() {
-        errors.truncate(100);
-        // Dropping the transaction undoes every row.
-        return Err(ApiError::bad_request(format!("Nothing was imported. {}.", errors.join("; "))));
-    }
-    tx.commit().await?;
-    for sku in &changed {
-        reindex_product(sku).await?;
-    }
-    Ok(Json(json!({ "created": created, "updated": updated })))
+    Ok(Json(json!({ "created": done.created, "updated": done.updated })))
 }

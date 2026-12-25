@@ -116,6 +116,13 @@ pub async fn save_variable(headers: HeaderMap, Json(body): Json<SaveVariable>) -
     Ok(Json(true))
 }
 
+/// DELETE /V1/variables/{code}/{store_id}
+pub async fn delete_variable(headers: HeaderMap, Path((code, store)): Path<(String, i64)>) -> ApiResult<Json<bool>> {
+    authorize(&headers, VARIABLES).await?;
+    let done = sqlx::query("DELETE FROM variables WHERE code = $1 AND store_id = $2").bind(code).bind(store).execute(pool()?).await?;
+    if done.rows_affected() == 0 { Err(ApiError::not_found("There is no such variable.")) } else { Ok(Json(true)) }
+}
+
 /// GET /V1/variables - admin only: a value may not be meant for shoppers.
 pub async fn variables(headers: HeaderMap) -> ApiResult<Json<Value>> {
     authorize(&headers, VARIABLES).await?;
