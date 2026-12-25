@@ -2,7 +2,7 @@
 //! notices, events and synonyms.
 mod support;
 
-use erust::services::{admin, audit, cron, exchange, operations, search, tax};
+use erust::services::{admin, audit, cron, exchange, operations, media, search, tax};
 use larust_support::axum::body::{to_bytes, Body};
 use larust_support::axum::http::{Request, StatusCode};
 use larust_support::axum::Router;
@@ -77,6 +77,7 @@ fn file_names_stay_in_their_folder() {
 async fn system() {
     support::database("system").await;
     std::env::set_var("ADMIN_TOKEN", "test-token");
+    std::env::set_var("MEDIA_DIR", std::env::temp_dir().join(format!("erust-media-{}", std::process::id())));
     for engine in ["MEILISEARCH_URL", "OPENSEARCH_URL"] {
         std::env::set_var(engine, "");
     }
@@ -101,6 +102,77 @@ async fn system() {
     assert_eq!(failed["status"], "failed");
     assert_eq!(failed["errors"], json!(["Line 3: a new product needs a name and a price"]));
     assert_eq!(number("SELECT COUNT(*) FROM products WHERE sku = 'SYS-1' AND name = 'Áo thử'").await, 1, "all or nothing");
+
+    // Pictures: put beside the file, named in it.
+    let png = |n: u8| [&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'][..], &[n; 40]].concat();
+    let raw = |method: &'static str, path: String, token: String, body: Vec<u8>| {
+        let app = api.0.clone();
+        async move {
+            let request = Request::builder().method(method).uri(path).header("host", "shop.test").header("authorization", format!("Bearer {token}"));
+            let response = app.oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
+            let status = response.status();
+            (status, to_bytes(response.into_body(), 1 << 24).await.unwrap().to_vec())
+        }
+    };
+    let unique = std::process::id();
+    let (front, back) = (format!("Mat%20truoc-{unique}.png"), format!("back-{unique}.png"));
+    let waiting = |name: &str| format!("/api/v1/admin/system/import-images/{name}");
+    assert_eq!(raw("PUT", waiting(&front), clerk.clone(), b"<svg onload=x>".to_vec()).await.0, BAD);
+    assert_eq!(raw("PUT", waiting("..%2Fx.png"), clerk.clone(), png(1)).await.0, BAD);
+    assert_eq!(raw("PUT", waiting(&front), clerk.clone(), png(1)).await.0, OK);
+    assert_eq!(raw("PUT", waiting(&back), clerk.clone(), png(2)).await.0, OK);
+    let front = front.replace("%20", " ");
+    let csv = format!("sku,base_image,additional_images\nSYS-1,{front},{back}\n");
+    let found = api.import(&boss, "products", "&check=1", &csv).await;
+    assert_eq!(found["status"], "done", "{found}");
+    assert_eq!(number("SELECT COUNT(*) FROM product_images").await, 0);
+    assert_eq!(api.import(&boss, "products", "", &csv).await["status"], "done");
+    let found = api.import(&boss, "products", "", "sku,base_image\nSYS-1,none.png\nSYS-1b,../../.env\n").await;
+    assert_eq!(found["errors"][0], "Line 2: there is no picture none.png", "{found}");
+    assert_eq!(found["errors"][1], "Line 3: there is no picture ../../.env", "{found}");
+    let (_, out) = api.text("GET", "/api/v1/admin/system/export/products", &boss, String::new()).await;
+    let line = out.lines().find(|l| l.starts_with("SYS-1,")).unwrap().to_string();
+    assert!(line.contains(&format!(",mat-truoc-{unique}-")) && line.contains(&format!(",back-{unique}-")), "{line}");
+    let header = "sku,product_type,name,price,qty,product_online,base_image,additional_images";
+    assert_eq!(api.import(&boss, "products", "", &format!("{header}\n{line}\n")).await["status"], "done", "{line}");
+    assert_eq!(number("SELECT COUNT(*) FROM product_images").await, 2, "the same pictures are not added again");
+    for name in [&front, &back] {
+        std::fs::remove_file(media::waiting().join(name)).unwrap();
+    }
+
+    // As in Magento, one at a time.
+    let gallery = "/rest/V1/products/SYS-1/media";
+    let listed = || async { serde_json::from_str::<Value>(&api.text("GET", gallery, &boss, String::new()).await.1).unwrap() };
+    let entry = |data: &[u8]| {
+        use base64::Engine;
+        json!({ "entry": { "media_type": "image", "label": "Bên", "types": ["image"], "content": {
+            "base64_encoded_data": base64::engine::general_purpose::STANDARD.encode(data), "type": "image/png", "name": "side.png" } } }).to_string()
+    };
+    assert_eq!(api.text("POST", gallery, &boss, entry(b"not a picture")).await.0, BAD);
+    let (status, id) = api.text("POST", gallery, &boss, entry(&png(3))).await;
+    assert_eq!(status, OK, "{id}");
+    let all = listed().await;
+    assert_eq!((all[0]["id"].to_string(), &all[0]["label"], &all[0]["types"][0], all.as_array().unwrap().len()), (id.clone(), &json!("Bên"), &json!("image"), 3), "{all}");
+    let url = all[0]["url"].as_str().unwrap().to_string();
+    assert_eq!(raw("GET", url.clone(), String::new(), vec![]).await, (OK, png(3)));
+    assert_eq!(raw("GET", "/media/catalog/product/..%2F..%2F.env".into(), String::new(), vec![]).await.0, StatusCode::NOT_FOUND);
+    let product = number("SELECT id FROM products WHERE sku = 'SYS-1'").await;
+    let page = String::from_utf8(raw("GET", format!("/product/{product}"), String::new(), vec![]).await.1).unwrap();
+    assert!(page.contains(&url) && page.contains(&format!("back-{unique}-")), "{page}");
+    // The same picture on another product keeps the file.
+    let (_, other) = raw("POST", "/api/v1/products/1/images?name=side.png".into(), boss.clone(), png(3)).await;
+    assert_eq!(api.text("DELETE", &format!("{gallery}/{id}"), &boss, String::new()).await.0, OK);
+    assert_eq!(raw("GET", url.clone(), String::new(), vec![]).await.0, OK);
+    let own = "/api/v1/products/1/images";
+    let id = String::from_utf8(other).unwrap();
+    assert_eq!(api.text("DELETE", &format!("/api/v1/products/{product}/images/{id}"), &boss, String::new()).await.0, StatusCode::NOT_FOUND);
+    let arrange = |to: i64| json!({ "images": [{ "id": id.parse::<i64>().unwrap(), "product_id": to, "label": "Mới" }] }).to_string();
+    assert_eq!(api.text("PUT", own, &boss, arrange(product)).await.0, BAD, "not a variant of it");
+    assert_eq!(api.text("PUT", own, &boss, arrange(1)).await.0, OK);
+    assert!(api.text("GET", own, &boss, String::new()).await.1.contains("Mới"));
+    assert_eq!(api.text("GET", own, &clerk, String::new()).await.0, FORBIDDEN);
+    assert_eq!(api.text("DELETE", &format!("{own}/{id}"), &boss, String::new()).await.0, OK);
+    assert_eq!(raw("GET", url, String::new(), vec![]).await.0, StatusCode::NOT_FOUND, "nobody shows it any more");
 
     let customers = "email,firstname,lastname,telephone,group\nlan@example.com,Lan,Trần,0901 234 567,wholesale\n";
     let status = api.text("POST", "/api/v1/admin/system/import?entity=customers", &clerk, customers.into()).await.0;
@@ -257,7 +329,7 @@ async fn system() {
     // --- notices ---
     let (_, inbox) = api.call("GET", "notices", &boss, Value::Null).await;
     let import = inbox["items"].as_array().unwrap().iter().find(|n| n["title"].as_str().unwrap().ends_with("import products")).unwrap();
-    assert_eq!(import["times"], 2, "the same trouble is one notice: {inbox}");
+    assert_eq!(import["times"], 3, "the same trouble is one notice: {inbox}");
     assert_eq!(api.call("POST", "notices/read", &boss, json!({ "ids": [import["id"]] })).await.0, OK);
     let (_, after) = api.call("GET", "notices", &boss, Value::Null).await;
     assert_eq!(after["unread"].as_i64().unwrap(), inbox["unread"].as_i64().unwrap() - 1);
@@ -335,4 +407,5 @@ async fn system() {
     assert_eq!(api.text("POST", "/rest/V1/variables", &boss, save).await.0, OK);
     assert_eq!(api.text("DELETE", "/rest/V1/variables/hotline/0", &boss, String::new()).await.0, OK);
     assert_eq!(api.text("DELETE", "/rest/V1/variables/hotline/0", &boss, String::new()).await.0, StatusCode::NOT_FOUND);
+    let _ = std::fs::remove_dir_all(media::directory());
 }

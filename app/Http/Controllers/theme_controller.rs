@@ -17,7 +17,7 @@ use crate::models::product::COLUMNS;
 use crate::models::Product;
 use crate::services::listing::{self, Wanted};
 use crate::services::theme::{self, Theme};
-use crate::services::{store, ApiError, ApiResult};
+use crate::services::{media, store, ApiError, ApiResult};
 
 const THEMES: &str = "Magento_Theme::theme";
 /// The theme an admin is looking at before publishing it.
@@ -75,7 +75,9 @@ async fn section_data(kind: &str, settings: &Value, context: &Value) -> ApiResul
                 near.truncate(count as usize);
                 json!(near)
             } else {
-                linked.iter().map(|p| listing::card(&store, p, if p.type_id == "configurable" { 1 } else { p.qty })).collect()
+                let mut cards: Vec<Value> = linked.iter().map(|p| listing::card(&store, p, if p.type_id == "configurable" { 1 } else { p.qty })).collect();
+                media::decorate(&mut cards).await?;
+                json!(cards)
             }
         }
         "categories" => json!(listing::categories(store::current().await?.root_category_id, 1).await?),

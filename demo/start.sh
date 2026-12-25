@@ -18,6 +18,7 @@ else
 fi
 export DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=55432 DB_USERNAME=erust DB_PASSWORD=erust DB_DATABASE=erust_demo
 export APP_PORT=34190 APP_URL=http://localhost:34190 ADMIN_TOKEN=demo-only-token MAIL_DRIVER=log
+export MEDIA_DIR=storage/media-demo
 export REDIS_URL=redis://127.0.0.1:56379 REDIS_PREFIX=demo
 export MEILISEARCH_URL=http://127.0.0.1:57700 MEILISEARCH_PREFIX=demo
 export MODULES=shopee,tiktok,lazada FAKE=http://127.0.0.1:34191

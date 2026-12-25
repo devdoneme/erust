@@ -79,7 +79,7 @@ async fn compare_alerts_and_import() {
     // --- export and import ---
     let export = || text(&app, "GET", "/V1/export/products", ADMIN, String::new());
     let before = export().await.1;
-    assert!(before.contains("24-MB01,simple,Joust Duffle Bag,34.00,100,1\r\n"), "{before}");
+    assert!(before.contains("24-MB01,simple,Joust Duffle Bag,34.00,100,1,,\r\n"), "{before}");
     let import = |csv: &str| text(&app, "POST", "/V1/import/products", ADMIN, csv.to_string());
     let (status, message) = import("sku,name,price\nN-1,New,5\nN-2,No price,\n24-MB01,,abc\n").await;
     assert_eq!(status, BAD);

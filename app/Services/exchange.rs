@@ -6,14 +6,14 @@ use std::path::PathBuf;
 use larust_support::orm::{pool, sqlx};
 
 use super::operations::{self, Outcome, Task};
-use super::{csv, stock, tax, ApiError, ApiResult};
+use super::{csv, media, stock, tax, ApiError, ApiResult};
 use crate::controllers::feed_controller::COUNTRIES;
 
 type Tx = sqlx::Transaction<'static, sqlx::Any>;
 
 pub const ENTITIES: [&str; 4] = ["products", "customers", "stock", "tax_rates"];
 
-const PRODUCTS: &[&str] = &["sku", "product_type", "name", "price", "qty", "product_online"];
+const PRODUCTS: &[&str] = &["sku", "product_type", "name", "price", "qty", "product_online", "base_image", "additional_images"];
 const CUSTOMERS: &[&str] = &["email", "firstname", "lastname", "telephone", "group"];
 const STOCK: &[&str] = &["sku", "location", "qty", "safety_stock"];
 const TAX_RATES: &[&str] =
@@ -51,8 +51,18 @@ pub async fn export(entity: &str) -> ApiResult<(String, i64)> {
                 sqlx::query_as("SELECT sku, type_id, name, price_cents, online_qty(id), status FROM products ORDER BY id")
                     .fetch_all(pool()?)
                     .await?;
+            let pictures: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT p.sku, split_part(string_agg(i.file, ',' ORDER BY i.position, i.id), ',', 1), \
+                 COALESCE(string_agg(i.file, ',' ORDER BY i.position, i.id) FILTER (WHERE i.id <> (SELECT o.id FROM product_images o \
+                    WHERE o.product_id = p.id ORDER BY o.position, o.id LIMIT 1)), '') \
+                 FROM products p JOIN product_images i ON i.product_id = p.id GROUP BY p.id",
+            )
+            .fetch_all(pool()?)
+            .await?;
+            let mut pictures: std::collections::HashMap<_, _> = pictures.into_iter().map(|(sku, first, more)| (sku, (first, more))).collect();
             for (sku, kind, name, cents, qty, status) in rows {
-                add(&[sku, kind, name, percent(cents), qty.to_string(), i64::from(status == 1).to_string()]);
+                let (first, more) = pictures.remove(&sku).unwrap_or_default();
+                add(&[sku, kind, name, percent(cents), qty.to_string(), i64::from(status == 1).to_string(), first, more]);
             }
         }
         "customers" => {
@@ -179,9 +189,11 @@ pub async fn import(entity: &str, text: &str, check_only: bool, username: &str) 
     };
     done.total = records.len() as i64;
     let mut changed = Vec::new();
+    // Pictures to keep once everything else is right: (where, name).
+    let mut pictures = Vec::new();
     let mut tx = pool()?.begin().await?;
     match entity {
-        "products" => products(&mut tx, &records, &mut done, &mut changed).await?,
+        "products" => products(&mut tx, &records, &mut done, &mut changed, &mut pictures).await?,
         "customers" => customers(&mut tx, &records, &mut done).await?,
         "stock" => levels(&mut tx, &records, &mut done, username).await?,
         _ => tax_rates(&mut tx, &records, &mut done).await?,
@@ -189,6 +201,10 @@ pub async fn import(entity: &str, text: &str, check_only: bool, username: &str) 
     if check_only || !done.errors.is_empty() {
         // Dropping the transaction undoes every row.
         return Ok(done);
+    }
+    for (path, name) in pictures {
+        let bytes = tokio::fs::read(path).await.map_err(media::failed)?;
+        media::write(media::directory(), &name, &bytes).await?;
     }
     tx.commit().await?;
     if changed.len() > 200 {
@@ -211,6 +227,8 @@ struct Product<'a> {
     cents: Option<i64>,
     qty: Option<i64>,
     status: Option<i64>,
+    /// The main one and others.
+    pictures: (Option<&'a str>, Vec<&'a str>),
 }
 
 fn read_product(r: &Record) -> Result<Product<'_>, String> {
@@ -230,10 +248,37 @@ fn read_product(r: &Record) -> Result<Product<'_>, String> {
         Some("0" | "2") => Some(2),
         Some(_) => return Err("product_online must be 1 or 0".into()),
     };
-    Ok(Product { sku, kind, name: r.get("name"), cents, qty: r.whole("qty")?, status })
+    let more = r.get("additional_images").unwrap_or_default().split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+    Ok(Product { sku, kind, name: r.get("name"), cents, qty: r.whole("qty")?, status, pictures: (r.get("base_image"), more) })
 }
 
-async fn products(tx: &mut Tx, records: &[Record], done: &mut Outcome, changed: &mut Vec<String>) -> ApiResult<()> {
+/// The name a picture from a file is or will be kept under. It is one that is
+/// kept already, or one waiting in `storage/exchange/images`.
+async fn picture(given: &str, pending: &mut Vec<(PathBuf, String)>) -> Result<String, String> {
+    if media::is_kept_name(given) && tokio::fs::try_exists(media::directory().join(given)).await.unwrap_or(false) {
+        return Ok(given.into());
+    }
+    let path = media::waiting().join(given);
+    if let Some((_, name)) = pending.iter().find(|(p, _)| *p == path) {
+        return Ok(name.clone());
+    }
+    let bytes = match media::is_plain_name(given) {
+        true => tokio::fs::read(&path).await.ok(),
+        false => None,
+    };
+    let bytes = bytes.ok_or_else(|| format!("there is no picture {given}"))?;
+    let name = media::name(given, &bytes).map_err(|why| format!("{given}: {why}"))?;
+    pending.push((path, name.clone()));
+    Ok(name)
+}
+
+async fn products(
+    tx: &mut Tx,
+    records: &[Record],
+    done: &mut Outcome,
+    changed: &mut Vec<String>,
+    pending: &mut Vec<(PathBuf, String)>,
+) -> ApiResult<()> {
     for record in records {
         let line = record.line;
         let row = match read_product(record) {
@@ -247,7 +292,14 @@ async fn products(tx: &mut Tx, records: &[Record], done: &mut Outcome, changed: 
             .bind(row.sku)
             .fetch_optional(&mut **tx)
             .await?;
-        if let Some((id, kind)) = existing {
+        let mut names = Vec::new();
+        for (given, first) in row.pictures.0.iter().map(|n| (*n, true)).chain(row.pictures.1.iter().map(|n| (*n, false))) {
+            match picture(given, pending).await {
+                Ok(name) => names.push((name, first)),
+                Err(error) => done.errors.push(format!("Line {line}: {error}")),
+            }
+        }
+        let id = if let Some((id, kind)) = existing {
             if row.kind.is_some_and(|k| k != kind) {
                 done.errors.push(format!("Line {line}: the product type cannot be changed"));
                 continue;
@@ -266,6 +318,7 @@ async fn products(tx: &mut Tx, records: &[Record], done: &mut Outcome, changed: 
                 stock::set_online(tx, id, qty).await?;
             }
             done.updated += 1;
+            id
         } else {
             let (Some(name), Some(cents)) = (row.name, row.cents) else {
                 done.errors.push(format!("Line {line}: a new product needs a name and a price"));
@@ -283,6 +336,12 @@ async fn products(tx: &mut Tx, records: &[Record], done: &mut Outcome, changed: 
             .await?;
             stock::set_online(tx, id, row.qty.unwrap_or(0)).await?;
             done.created += 1;
+            id
+        };
+        for (name, first) in names {
+            if let Err(error) = media::add(tx, id, &name, "", first).await {
+                done.errors.push(format!("Line {line}: {}", error.1));
+            }
         }
         changed.push(row.sku.to_string());
     }

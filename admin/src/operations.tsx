@@ -35,6 +35,7 @@ const SAID: [RegExp, string][] = [
     [/invalid (\S+)$/, '$1 không hợp lệ'], [/(\S+) is missing/, 'thiếu $1'], [/there is no such customer group/, 'không có nhóm khách này'], [/another customer has this telephone/, 'số điện thoại đã thuộc khách khác'],
     [/a new customer needs a firstname and a lastname/, 'khách mới cần có firstname và lastname'], [/there is no simple product (.+)/, 'không có sản phẩm đơn $1'],
     [/there is no stock location (.*)/, 'không có kho $1'], [/More of (.+) is set aside for orders\./, 'số đang giữ cho đơn hàng của $1 lớn hơn số này'],
+    [/there is no picture (.+)/, 'chưa tải lên ảnh $1'], [/a picture can have at most 10 MB/, 'ảnh lớn hơn 10 MB'], [/pictures must be JPEG, PNG, WebP or GIF/, 'ảnh phải là JPEG, PNG, WebP hoặc GIF'],
     [/unknown country/, 'mã nước không đúng'], [/unknown state/, 'mã bang không đúng'], [/the states of this country are not known, use postcodes/, 'nước này không chia thuế theo bang, hãy dùng mã bưu chính'],
     [/the postcode must be like 90210, 902\* or 90001-90099/, 'mã bưu chính phải có dạng 90210, 902* hoặc 90001-90099'], [/Range From and Range To must be numbers.*/, 'Range From và Range To phải là số, số nhỏ trước'],
     [/^There is already a rate for this place\./, 'Nơi này đã có thuế suất.'], [/^Tax rate: /, ''],

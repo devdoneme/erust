@@ -16,7 +16,7 @@ use crate::models::product::{is_virtual, COLUMNS};
 use crate::models::Product;
 use crate::services::store::{self, Store};
 use crate::services::listing::{self, Wanted};
-use crate::services::{methods, ApiError, ApiResult};
+use crate::services::{media, methods, ApiError, ApiResult};
 
 /// The signed-in customer's token in the session.
 pub(crate) const CUSTOMER_KEY: &str = "customer_token";
@@ -214,7 +214,7 @@ async fn product_page(session: &Session, id: i64, error: String) -> ApiResult<Re
     .fetch_all(pool()?)
     .await?;
     let mut axes: Vec<(String, Vec<Value>)> = Vec::new();
-    let choices: Vec<Value> = choices
+    let mut choices: Vec<Value> = choices
         .iter()
         .map(|p| {
             let mut card = listing::card(&store, p, p.qty);
@@ -254,6 +254,19 @@ async fn product_page(session: &Session, id: i64, error: String) -> ApiResult<Re
     let any_left = choices.iter().any(|c| c["sold_out"] == false);
     let mut shown = listing::card(&store, &product, if product.type_id == "configurable" { i64::from(any_left) } else { product.qty });
     shown["type"] = json!(product.type_id);
+    media::decorate(&mut choices).await?;
+    media::decorate(std::slice::from_mut(&mut shown)).await?;
+    // Its own pictures and then those of its variants, each once.
+    let family: Vec<i64> = std::iter::once(id).chain(options.iter().map(|o| o.0)).collect();
+    let pictures = media::own(&family).await?;
+    let mut images: Vec<Value> = Vec::new();
+    for (file, label) in family.iter().filter_map(|id| pictures.get(id)).flatten() {
+        let url = media::url(file);
+        if !images.iter().any(|i| i["url"] == url) {
+            images.push(json!({ "url": url, "label": label }));
+        }
+    }
+    shown["images"] = json!(images);
     shown["specs"] = json!(specs);
     shown["category"] = json!(category.map(|(id, name, _)| json!({ "id": id, "name": name, "url": format!("/category/{id}") })));
     theme::page(session, "product", json!({
@@ -316,6 +329,13 @@ async fn cart_context(session: &Session) -> ApiResult<Option<Value>> {
     if rows.is_empty() {
         return Ok(None);
     }
+    let products: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT item_id, product_id FROM quote_items WHERE quote_id = $1").bind(&id).fetch_all(pool()?).await?;
+    let pictures = media::main(&products.iter().map(|p| p.1).collect::<Vec<_>>()).await?;
+    let picture = |item: &Value| {
+        let product = products.iter().find(|p| *item == p.0)?.1;
+        pictures.get(&product).map(|(file, label)| json!({ "url": media::url(file), "label": label }))
+    };
     let Json(totals) = cart::totals(Path(id.clone())).await?;
     // Only shown when there is one.
     let some = |v: f64| (v != 0.0).then(|| amount(&store, &json!(v)));
@@ -332,7 +352,7 @@ async fn cart_context(session: &Session) -> ApiResult<Option<Value>> {
     let manual: Vec<&Value> = wanted.as_array().into_iter().flatten().filter(|a| a["mode"] == "manual").collect();
     Ok(Some(json!({
         "items": rows.iter().map(|r| json!({
-            "id": r["item_id"], "sku": r["sku"], "name": r["name"], "qty": r["qty"], "price": amount(&store, &r["price"]),
+            "id": r["item_id"], "image": picture(&r["item_id"]), "sku": r["sku"], "name": r["name"], "qty": r["qty"], "price": amount(&store, &r["price"]),
             "total": amount(&store, &json!(r["price"].as_f64().unwrap_or_default() * r["qty"].as_f64().unwrap_or_default())),
         })).collect::<Vec<_>>(),
         "subtotal": amount(&store, &totals["subtotal"]),

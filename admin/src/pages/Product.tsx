@@ -7,6 +7,7 @@ import { Alert, App, Button, Checkbox, Form, Input, Select, Space, Spin, Table, 
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { get, message as text, post, PRODUCT_STATUS, put, current as session } from '../api';
 import { categoryOptions } from '../categories';
+import Pictures from './Pictures';
 import { filled, label, SchemaField, type Schema } from '../schema';
 
 interface Variant {
@@ -171,6 +172,9 @@ export default function Product() {
                             </div>
                         )}
                     </ProCard>
+                )}
+                {loaded ? <Pictures product={loaded.id} variants={loaded.variants} /> : (
+                    <ProCard title="Hình ảnh" style={{ marginBottom: 16 }}><Typography.Text type="secondary">Lưu sản phẩm trước, sau đó thêm ảnh ở đây.</Typography.Text></ProCard>
                 )}
                 <ProCard title={several ? 'Biến thể' : 'Giá và tồn kho'}
                     extra={creating && <Checkbox checked={several} onChange={(e) => {

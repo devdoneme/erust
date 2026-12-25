@@ -1,6 +1,6 @@
 // The storefront. Every form post is CSRF-checked.
 use crate::controllers::{
-    cms_controller as cms, download_controller as download, feed_controller as feed,
+    cms_controller as cms, download_controller as download, feed_controller as feed, media_controller as media,
     account_controller as account, backend_controller as backend, pos_controller as pos, store_controller as store, storefront_controller as shop,
     theme_controller as theme,
 };
@@ -11,6 +11,7 @@ pub fn routes() -> Router {
         .get("/search", shop::search)
         .get("/category/{id}", shop::category)
         .get("/theme/{name}/*file", theme::asset)
+        .get("/media/catalog/product/{file}", media::file)
         .get("/page/{identifier}", cms::page)
         .get("/sitemap.xml", feed::sitemap)
         .get("/robots.txt", feed::robots)

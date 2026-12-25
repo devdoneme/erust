@@ -200,6 +200,12 @@ The `Content-Currency` header or the `currency` cookie picks a currency.
 - A cart belongs to one website; accounts are shared by all.
 - With OpenSearch, run `cargo run -- indexer:reindex` after this upgrade.
 
+## Product pictures
+
+The files are in `storage/media` (`MEDIA_DIR`), which belongs in the backups. JPEG, PNG, WebP and GIF up to 10 MB are kept as sent and served from `/media/catalog/product/` for browsers to keep; the admin app makes large ones 1600 px wide before it sends them. The first picture is the main one. A variant without pictures shows its product's, and choosing a variant with its own shows that.
+
+`/V1/products/{sku}/media` works as in Magento (base64), `/api/v1/products/{id}/images?name=` takes the file itself. CSV files have `base_image` and `additional_images` (names with commas between): pictures the shop has already, or files in `storage/exchange/images`, where the import screen puts them. Web addresses are not fetched.
+
 ## Taxes
 
 One rate applies to a cart: that of the smallest place its address is in, a state before a postcode. Postcodes are `90210`, `902*` or `90001-90099`. States are known for the US, Canada, Australia, Brazil, India and Mexico (`config/regions.json`); elsewhere use postcodes. Once a country has a rate for a state, addresses there have to name one (`region` or `region_code`). A till is taxed where it stands: set its state and postcode under `/pos/manage`.
@@ -416,14 +422,14 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | CheckoutAgreements, GiftMessage | partial: agreements at checkout, gift messages API only |
 | Sales order tools | partial: search, hold, comments |
 | Reports | partial: sales by day, bestsellers, low stock |
-| ImportExport | partial: products (six columns), customers, stock, tax rates; no images, no deleting by file |
+| ImportExport | partial: products (eight columns, with pictures), customers, stock, tax rates; no deleting by file |
 | Sitemap, Robots, Rss | partial: generated on request, new products feed |
 | Directory countries | partial: 40 countries, no regions |
 | Downloadable and virtual products | partial: no separately priced links or file samples |
 | Shopee, TikTok Shop, Lazada (erust's own) | stock, prices and orders (above); not yet tried with the real ones |
 | Point of sale (erust's own) | registers, sessions, sales, returns, discounts, parked sales, customers, stock per shop, reports (above) |
 | Inventory (MSI) | partial: places, reservations, safety stock (above); the web sells from one place |
-| Swatches, Weee, Msrp, Vault, Persistent, Multishipping, Captcha, TwoFactorAuth, LoginAsCustomer, media gallery, async/bulk REST API | not started |
+| Swatches, Weee, Msrp, Vault, Persistent, Multishipping, Captcha, TwoFactorAuth, LoginAsCustomer, videos in the gallery, async/bulk REST API | not started |
 | Adobe Commerce modules (Rma, Reward, GiftCard, Staging, ...) | not started |
 | Review, Wishlist, Newsletter | partial: API only, erust paths |
 | Address book, password reset | partial: API only |
@@ -433,7 +439,7 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | Storefront | partial: catalog, search, product, cart, checkout pages |
 | Admin UI | `/admin`: orders, catalogue, stock, channels, promotions, customers, tills, themes, settings |
 | Customer account pages | partial: register, sign-in, order history |
-| Themes | `themes/`: templates, sections, translations, child themes, editor with preview; no product pictures yet |
+| Themes | `themes/`: templates, sections, translations, child themes, editor with preview |
 | Module/plugin system | partial: compiled-in hooks enabled by `MODULES` (`app/Modules/`) |
 | Cache | partial: TTL cache for Magento reads (`MAGENTO_CACHE_SECONDS`, `/V1/cache/flush`) |
 | Reading a Magento MySQL database | products and categories |

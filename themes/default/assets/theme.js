@@ -34,6 +34,7 @@ document.addEventListener('alpine:init', () => {
             const own = choices.filter((c) => c.options[name] === value);
             const next = own.find((c) => this.fits(c, wanted)) ?? own.find((c) => !c.sold_out) ?? own[0];
             if (next) this.take(next);
+            this.$dispatch('variant', this.chosen?.image);
         },
     }));
 });

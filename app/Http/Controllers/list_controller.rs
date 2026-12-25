@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::middleware::admin::authorize;
 use crate::models::product::money;
-use crate::services::{ApiError, ApiResult};
+use crate::services::{media, ApiError, ApiResult};
 
 const PRODUCTS: &str = "Magento_Catalog::products";
 const CATEGORIES: &str = "Magento_Catalog::categories";
@@ -97,13 +97,14 @@ pub async fn products(headers: HeaderMap, Query(l): Query<List>) -> ApiResult<Js
         .bind(l.category_id)
         .fetch_one(pool()?)
         .await?;
-    let items: Vec<Value> = rows
+    let mut items: Vec<Value> = rows
         .into_iter()
         .map(|r| json!({
             "id": r.0, "sku": r.1, "name": r.2, "type": r.3, "price": money(r.4), "status": r.5,
             "category": r.6, "qty": r.7, "variants": r.8,
         }))
         .collect();
+    media::decorate(&mut items).await?;
     Ok(Json(json!({ "items": items, "total": total })))
 }
 

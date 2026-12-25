@@ -3,7 +3,7 @@
 use crate::controllers::{
     access_controller as access, address_controller as address, content_controller as content, feed_controller as feed,
     download_controller as download, link_controller as link, sales_controller as sales,
-    cms_controller as cms, engagement_controller as engagement,
+    cms_controller as cms, engagement_controller as engagement, media_controller as media,
     bundle_controller as bundle,
     configurable_controller as configurable,
     admin_controller as admin,
@@ -21,6 +21,10 @@ pub fn catalog() -> Router {
         .post("/products", catalog_api::create_product)
         .get("/products/{id}", catalog_api::product)
         .put("/products/{id}", catalog_api::update_product)
+        .get("/products/{id}/images", media::family)
+        .post("/products/{id}/images", media::upload)
+        .put("/products/{id}/images", media::arrange)
+        .delete("/products/{id}/images/{image}", media::drop_image)
         .post("/categories", catalog_api::create_category)
         .get("/categories/{id}", catalog_api::category)
         .put("/categories/{id}", catalog_api::update_category)
@@ -80,6 +84,9 @@ pub fn lists() -> Router {
         .post("/admin/system/import", system::import)
         .get("/admin/system/operations", system::operations)
         .get("/admin/system/operations/{id}", system::operation)
+        .get("/admin/system/import-images", media::waiting)
+        .put("/admin/system/import-images/{name}", media::add_waiting)
+        .delete("/admin/system/import-images", media::clear_waiting)
         .get("/admin/system/tax-rates", system::tax_rates)
         .put("/admin/system/tax-rates", system::save_tax_rate)
         .delete("/admin/system/tax-rates/{id}", system::delete_tax_rate)
@@ -162,6 +169,10 @@ pub fn v1() -> Router {
         .get("/V1/cmsPage/{identifier}", cms::show)
         .post("/V1/reviews", engagement::create_review)
         .post("/V1/reviews/{id}/approve", engagement::approve_review)
+        .get("/V1/products/{sku}/media", media::list)
+        .post("/V1/products/{sku}/media", media::create)
+        .put("/V1/products/{sku}/media/{id}", media::update)
+        .delete("/V1/products/{sku}/media/{id}", media::remove)
         .get("/V1/products/{sku}/reviews", engagement::reviews)
         .get("/V1/wishlist/mine", engagement::wishlist)
         .put("/V1/wishlist/mine/{sku}", engagement::wishlist_add)

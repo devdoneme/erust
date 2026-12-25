@@ -152,6 +152,7 @@ async fn with_attributes(product: &Product, store: &store::Store) -> ApiResult<J
     .fetch_all(pool()?)
     .await?;
     let mut shown = product.to_magento(store);
+    shown["media_gallery_entries"] = json!(crate::controllers::media_controller::entries(product.id).await?);
     shown["custom_attributes"] = attributes
         .into_iter()
         .map(|(code, value)| json!({ "attribute_code": code, "value": value }))

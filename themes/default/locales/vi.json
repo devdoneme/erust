@@ -3,7 +3,7 @@
   "preview": { "note": "Bạn đang xem thử giao diện “{theme}”, khách chưa thấy.", "end": "Thoát xem thử" },
   "list": { "view_all": "Xem tất cả", "results": "Kết quả cho “{q}”", "total": "{count} sản phẩm", "none": "Không có sản phẩm phù hợp.", "filter": "Bộ lọc", "price": "Giá ({currency})", "min": "Từ", "max": "Đến", "apply": "Lọc", "clear": "Xóa bộ lọc", "sort": "Sắp xếp", "sort_new": "Mới nhất", "sort_price_asc": "Giá thấp trước", "sort_price_desc": "Giá cao trước", "sort_name": "Tên A–Z", "pages": "Các trang", "previous": "Trước", "next": "Sau" },
   "value": { "true": "Có", "false": "Không" },
-  "product": { "from": "Từ {price}", "sold_out": "Hết hàng", "add": "Thêm vào giỏ", "not_made": "Không có loại này", "qty": "Số lượng", "sku": "Mã hàng", "specs": "Thông số", "choose": "Chọn loại" },
+  "product": { "picture": "Ảnh {number}", "from": "Từ {price}", "sold_out": "Hết hàng", "add": "Thêm vào giỏ", "not_made": "Không có loại này", "qty": "Số lượng", "sku": "Mã hàng", "specs": "Thông số", "choose": "Chọn loại" },
   "review": { "title": "Đánh giá", "average": "{average}/5 từ {count} đánh giá", "stars": "{count} trên 5 sao" },
   "cart": { "title": "Giỏ hàng", "empty": "Giỏ hàng đang trống.", "shop": "Mua sắm tiếp", "subtotal": "Tạm tính", "discount": "Giảm giá", "tax": "Thuế", "shipping": "Phí giao hàng", "total": "Tổng cộng", "update": "Cập nhật", "remove": "Xóa", "coupon": "Mã giảm giá", "apply": "Áp dụng", "checkout": "Đặt hàng" },
   "checkout": { "title": "Đặt hàng", "who": "Người nhận", "where": "Giao đến", "shipping": "Cách giao hàng", "payment": "Thanh toán", "po_number": "Số đơn mua hàng", "agree": "Tôi đồng ý với các điều khoản trên", "order": "Đặt hàng", "summary": "Đơn hàng của bạn", "back": "Sửa giỏ hàng" },

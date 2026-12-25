@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PageContainer, ProCard } from '@ant-design/pro-components';
-import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
-import { Alert, App, Button, List, Select, Space, Typography, Upload } from 'antd';
+import { DownloadOutlined, PictureOutlined, UploadOutlined } from '@ant-design/icons';
+import { Alert, App, Button, List, Popconfirm, Select, Space, Typography, Upload } from 'antd';
 import { Link } from 'react-router-dom';
-import { ACL, may, message as text, upload } from '../../api';
+import { ACL, del, get, may, message as text, upload } from '../../api';
+import { addWaiting } from '../../pictures';
 import { ENTITIES, finished, inVietnamese, type Operation } from '../../operations';
 
 const NEEDS: Record<string, string | undefined> = { customers: ACL.customers, stock: ACL.stock, tax_rates: ACL.tax };
@@ -11,11 +12,48 @@ export const allowed = Object.keys(ENTITIES).filter((e) => !NEEDS[e] || may(NEED
 export const exported = (entity: string) => `/admin/api/v1/admin/system/export/${entity}`;
 
 const COLUMNS: Record<string, { all: string; note: string }> = {
-    products: { all: 'sku, product_type, name, price, qty, product_online', note: 'Tìm theo sku. Sản phẩm mới cần name và price. product_online: 1 là đang bán, 0 là tắt.' },
+    products: { all: 'sku, product_type, name, price, qty, product_online, base_image, additional_images', note: 'Tìm theo sku. Sản phẩm mới cần name và price. product_online: 1 là đang bán, 0 là tắt. base_image là ảnh chính, additional_images là các ảnh khác, cách nhau bằng dấu phẩy: ghi tên file ảnh đã tải lên ở dưới.' },
     customers: { all: 'email, firstname, lastname, telephone, group', note: 'Tìm theo email. Khách mới chưa có mật khẩu, họ tự đặt bằng “Quên mật khẩu”.' },
     stock: { all: 'sku, location, qty, safety_stock', note: 'Tìm theo sku và mã kho. qty là số thực có trong kho, được ghi lại như một lần kiểm kho.' },
     tax_rates: { all: 'Code, Country, State, Zip/Post Code, Rate, Zip/Post is Range, Range From, Range To', note: 'Đúng mẫu của Magento. State là mã bang (CA), * là mọi nơi. Mã bưu chính có thể là 90210, 902* hoặc một dải số.' },
 };
+
+/** Pictures a CSV file can name. */
+function Waiting() {
+    const { message } = App.useApp();
+    const [names, setNames] = useState<string[]>([]);
+    const [left, setLeft] = useState(0);
+    const reload = () => get<string[]>('v1/admin/system/import-images').then(setNames, (e) => message.error(text(e)));
+    useEffect(() => { void reload(); }, []);
+    const add = async (files: File[]) => {
+        setLeft(files.length);
+        for (const file of files) {
+            try {
+                await addWaiting(file);
+            } catch (e) {
+                message.error({ content: `${file.name}: ${text(e)}`, duration: 8 });
+            }
+            setLeft((n) => n - 1);
+        }
+        await reload();
+    };
+    return (
+        <div>
+            <Space wrap>
+                <Upload multiple accept="image/jpeg,image/png,image/webp,image/gif" showUploadList={false} disabled={left > 0}
+                    beforeUpload={(file, files) => { if (file === files[0]) void add(files); return false; }}>
+                    <Button icon={<PictureOutlined />} loading={left > 0}>{left ? `Còn ${left} ảnh` : 'Tải ảnh lên trước'}</Button>
+                </Upload>
+                {names.length > 0 && (
+                    <Popconfirm title="Xóa các ảnh đang chờ? Ảnh đã nhập vào sản phẩm vẫn còn." onConfirm={() => del('v1/admin/system/import-images').then(reload, (e) => message.error(text(e)))}>
+                        <Button type="link">Xóa {names.length} ảnh đang chờ</Button>
+                    </Popconfirm>
+                )}
+            </Space>
+            {names.length > 0 && <Typography.Paragraph type="secondary" ellipsis={{ rows: 2, expandable: true, symbol: 'Xem hết' }} style={{ margin: '8px 0 0' }}>{names.join(' · ')}</Typography.Paragraph>}
+        </div>
+    );
+}
 
 export function Import() {
     const { message } = App.useApp();
@@ -51,6 +89,7 @@ export function Import() {
                         Các cột: <Typography.Text code>{COLUMNS[entity].all}</Typography.Text><br />
                         {COLUMNS[entity].note} Cột nào không có hoặc để trống thì giữ giá trị cũ.
                     </Typography.Text>
+                    {entity === 'products' && <Waiting />}
                     <Space>
                         <Button disabled={!file || !!busy} loading={busy === 'check'} onClick={() => run(true)}>Kiểm tra file</Button>
                         <Button type="primary" disabled={!file || !!busy} loading={busy === 'import'} onClick={() => run(false)}>Nhập</Button>

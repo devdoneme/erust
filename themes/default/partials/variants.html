@@ -18,7 +18,7 @@
         </fieldset>
     </template>
     <label class="mt-5 block text-sm" :class="{ 'sr-only': axes.length }">{{ t("product.choose") }}
-        <select name="sku" x-model="sku" :tabindex="axes.length ? -1 : 0" class="field mt-1 w-full">
+        <select name="sku" x-model="sku" @change="$dispatch('variant', chosen?.image)" :tabindex="axes.length ? -1 : 0" class="field mt-1 w-full">
             {% for choice in choices %}<option value="{{ choice.sku }}" {{ 'disabled' if choice.sold_out }}>{{ choice.name }} – {{ choice.price }}{{ ' (' ~ t("product.sold_out") ~ ')' if choice.sold_out }}</option>{% endfor %}
         </select>
     </label>

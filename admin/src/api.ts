@@ -32,7 +32,7 @@ async function send<T>(method: string, path: string, body?: unknown, query?: Que
     const response = await fetch(`/admin/api/${path}${search.size ? `?${search}` : ''}`, {
         method,
         headers: { 'content-type': type, 'X-CSRF-TOKEN': session?.csrf ?? '' },
-        body: body === undefined ? undefined : type === 'text/csv' ? String(body) : JSON.stringify(body),
+        body: body === undefined ? undefined : type === 'application/json' ? JSON.stringify(body) : body as BodyInit,
     });
     if (response.status === 401 || response.status === 419) toLogin();
     const text = await response.text();
@@ -53,6 +53,9 @@ export const get = <T>(path: string, query?: Query) => send<T>('GET', path, unde
 export const post = <T>(path: string, body: unknown = {}) => send<T>('POST', path, body);
 export const put = <T>(path: string, body: unknown = {}) => send<T>('PUT', path, body);
 export const del = <T>(path: string, body?: unknown) => send<T>('DELETE', path, body);
+
+/** A file as it is. */
+export const putFile = <T>(method: string, path: string, file: Blob, query?: Query) => send<T>(method, path, file, query, 'application/octet-stream');
 
 /** A CSV file as it is. */
 export const upload = <T>(path: string, query: Query, csv: string) => send<T>('POST', path, csv, query, 'text/csv');

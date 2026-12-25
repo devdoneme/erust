@@ -12,6 +12,7 @@
             <ul class="divide-y divide-ink/10 border-y border-ink/10">
                 {% for item in cart["items"] %}
                     <li class="flex flex-wrap items-center gap-x-4 gap-y-2 py-4">
+                        {% if item.image %}<img src="{{ item.image.url }}" alt="" loading="lazy" class="size-16 rounded-box bg-ink/5 object-cover">{% endif %}
                         <div class="min-w-48 flex-1"><p class="font-medium">{{ item.name }}</p><p class="text-sm text-ink/70">{{ item.price }}</p></div>
                         <form method="post" action="/cart/items/{{ item.id }}" class="flex items-center gap-2" @change="$el.requestSubmit()" x-data>
                             {% include "partials/csrf.html" %}

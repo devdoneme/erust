@@ -3,7 +3,7 @@
 use larust_support::orm::{pool, sqlx};
 use larust_support::serde_json::{json, Value};
 
-use super::{opensearch, search, store, ApiResult};
+use super::{media, opensearch, search, store, ApiResult};
 use crate::models::Product;
 
 /// How many products the filter values are collected from.
@@ -59,7 +59,9 @@ pub async fn find(w: &Wanted) -> ApiResult<(Vec<Value>, i64)> {
     let only_words = w.category == 0 && w.attributes.is_empty() && w.price == (None, None) && w.sort.is_empty();
     if opensearch::configured() && !w.q.trim().is_empty() && only_words {
         let (items, total) = search::products(&w.q, size, offset).await?;
-        return Ok((items.iter().map(|p| card(&store, p, p.qty)).collect(), total));
+        let mut cards: Vec<Value> = items.iter().map(|p| card(&store, p, p.qty)).collect();
+        media::decorate(&mut cards).await?;
+        return Ok((cards, total));
     }
     // Only constants and $n are put into the text; every value is bound.
     let mut sql = String::from(
@@ -133,7 +135,9 @@ pub async fn find(w: &Wanted) -> ApiResult<(Vec<Value>, i64)> {
         total = total.bind(text);
     }
     let (rows, total) = tokio::try_join!(rows.fetch_all(pool()?), total.fetch_one(pool()?))?;
-    Ok((rows.iter().map(|p| card(&store, p, p.qty)).collect(), total.0))
+    let mut cards: Vec<Value> = rows.iter().map(|p| card(&store, p, p.qty)).collect();
+    media::decorate(&mut cards).await?;
+    Ok((cards, total.0))
 }
 
 /// What a category's products can be filtered by: the attributes of its

@@ -17,6 +17,7 @@ pub mod fulfilment;
 pub mod inventory_worker;
 pub mod listing;
 pub mod magento;
+pub mod media;
 pub mod meili;
 pub mod methods;
 pub mod notices;

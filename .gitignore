@@ -11,3 +11,5 @@
 /public/assets/admin
 /themes/node_modules
 /storage/exchange
+/storage/media
+/storage/media-demo

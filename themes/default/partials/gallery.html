@@ -1,0 +1,15 @@
+{# Without scripts the small pictures are links to the large ones. A chosen variant shows its own. #}
+{% if product.images %}
+<div x-data='{ shown: {{ product.image.url|tojson }} }' @variant.window="if ($event.detail) shown = $event.detail.url">
+    <img src="{{ product.image.url }}" :src="shown" alt="{{ product.image.label or product.name }}" decoding="async" fetchpriority="high" class="picture aspect-square w-full rounded-box bg-ink/5 object-contain">
+    {% if product.images|length > 1 %}
+    <ul class="mt-3 grid grid-cols-5 gap-3 sm:grid-cols-6 md:grid-cols-5">
+        {% for image in product.images %}
+            <li><a href="{{ image.url }}" @click.prevent="shown = $el.getAttribute('href')" aria-label="{{ image.label or t('product.picture', number=loop.index) }}"
+                :aria-current="shown === $el.getAttribute('href')" class="block overflow-hidden rounded-box border-2 border-transparent aria-[current=true]:border-brand">
+                <img src="{{ image.url }}" alt="" loading="lazy" decoding="async" class="aspect-square w-full bg-ink/5 object-cover"></a></li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+</div>
+{% else %}{% include "partials/picture.html" %}{% endif %}

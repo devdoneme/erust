@@ -1,6 +1,6 @@
 import { PageContainer, ProTable } from '@ant-design/pro-components';
-import { PlusOutlined } from '@ant-design/icons';
-import { App, Button, Typography } from 'antd';
+import { PictureOutlined, PlusOutlined } from '@ant-design/icons';
+import { App, Avatar, Button, Space, Typography } from 'antd';
 import { Link, useNavigate } from 'react-router-dom';
 import { useRef, useState } from 'react';
 import type { ActionType } from '@ant-design/pro-components';
@@ -8,7 +8,7 @@ import { get, message as text, money, post, PRODUCT_STATUS } from '../api';
 import { finished } from '../operations';
 import { categoryOptions } from '../categories';
 
-interface Row { id: number; sku: string; name: string; type: string; price: number; status: string; category?: string; qty: number; variants: number }
+interface Row { id: number; sku: string; name: string; type: string; price: number; status: string; category?: string; qty: number; variants: number; image: { url: string } | null }
 
 const TYPES: Record<string, string> = {
     simple: 'Đơn', configurable: 'Có biến thể', bundle: 'Combo', grouped: 'Nhóm', virtual: 'Dịch vụ', downloadable: 'Tải về',
@@ -51,7 +51,12 @@ export default function Products() {
                     { title: 'Tìm kiếm', dataIndex: 'q', hideInTable: true, fieldProps: { placeholder: 'Tên, SKU hoặc mã vạch' } },
                     {
                         title: 'Sản phẩm', dataIndex: 'name', search: false,
-                        render: (_, r) => <><Link to={`/catalog/products/${r.id}`}>{r.name}</Link><br /><Typography.Text type="secondary">{r.sku}</Typography.Text></>,
+                        render: (_, r) => (
+                            <Space>
+                                <Avatar shape="square" size={44} src={r.image?.url} icon={<PictureOutlined />} alt="" />
+                                <div><Link to={`/catalog/products/${r.id}`}>{r.name}</Link><br /><Typography.Text type="secondary">{r.sku}</Typography.Text></div>
+                            </Space>
+                        ),
                     },
                     { title: 'Loại', dataIndex: 'type', search: false, render: (_, r) => (r.variants ? `${r.variants} biến thể` : TYPES[r.type] ?? r.type) },
                     { title: 'Danh mục', dataIndex: 'category_id', valueType: 'select', request: categoryOptions, fieldProps: { showSearch: { optionFilterProp: 'label' } }, render: (_, r) => r.category ?? '—' },

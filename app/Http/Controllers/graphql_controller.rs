@@ -16,7 +16,7 @@ use crate::controllers::{cart_controller as cart, catalog_controller as catalog,
 use crate::models::product::money;
 use crate::models::{Category, Product};
 use crate::services::store::{self, Store};
-use crate::services::{currency, search, ApiError};
+use crate::services::{currency, media, search, ApiError};
 
 type ErustSchema = Schema<Query, Mutation, EmptySubscription>;
 
@@ -41,6 +41,20 @@ async fn shown(cents: i64) -> Result<Money> {
     Ok(Money { value: money(store.convert(cents)), currency: store.currency.clone() })
 }
 
+#[derive(SimpleObject)]
+#[graphql(rename_fields = "snake_case")]
+struct ProductImage {
+    url: String,
+    label: String,
+}
+
+impl ProductImage {
+    async fn from((file, label): (String, String)) -> Result<Self> {
+        let store = store::current().await.map_err(api_error)?;
+        Ok(Self { url: media::full_url(&store, &file), label })
+    }
+}
+
 struct ProductNode(Product);
 
 #[Object(name = "Product", rename_fields = "snake_case")]
@@ -62,6 +76,20 @@ impl ProductNode {
     }
     async fn stock_status(&self) -> &str {
         if self.0.qty > 0 { "IN_STOCK" } else { "OUT_OF_STOCK" }
+    }
+    async fn image(&self) -> Result<Option<ProductImage>> {
+        let found = media::main(&[self.0.id]).await.map_err(api_error)?.remove(&self.0.id);
+        Ok(match found {
+            Some(picture) => Some(ProductImage::from(picture).await?),
+            None => None,
+        })
+    }
+    async fn media_gallery(&self) -> Result<Vec<ProductImage>> {
+        let mut found = Vec::new();
+        for picture in media::own(&[self.0.id]).await.map_err(api_error)?.remove(&self.0.id).unwrap_or_default() {
+            found.push(ProductImage::from(picture).await?);
+        }
+        Ok(found)
     }
 }
 
