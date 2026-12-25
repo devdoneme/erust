@@ -145,9 +145,9 @@ async fn by_host(host: &str) -> ApiResult<Option<Row>> {
     };
     let Some((scope, id, _)) = urls.into_iter().find(|(_, _, url)| matches(url)) else { return Ok(None) };
     let query = if scope == "stores" {
-        store_where!("s.id = $1")
+        store_where!("s.id > 0 AND s.id = $1")
     } else {
-        store_where!("g.id = w.default_group_id AND s.id = g.default_store_id AND w.id = $1")
+        store_where!("s.id > 0 AND g.id = w.default_group_id AND s.id = g.default_store_id AND w.id = $1")
     };
     Ok(sqlx::query_as(query).bind(id).fetch_optional(pool()?).await?)
 }

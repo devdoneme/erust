@@ -25,6 +25,11 @@ const Theme = lazy(() => import('./pages/Theme'));
 const Access = lazy(() => import('./pages/Access'));
 const Integrations = lazy(() => import('./pages/Integrations'));
 const Account = lazy(() => import('./pages/Account'));
+const Reviews = lazy(() => import('./pages/Reviews'));
+const Texts = lazy(() => import('./pages/Texts'));
+const Rewrites = lazy(() => import('./pages/Rewrites'));
+const Rates = lazy(() => import('./pages/Rates'));
+const Websites = lazy(() => import('./pages/Websites'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Import = lazy(() => import('./pages/system/Exchange').then((m) => ({ default: m.Import })));
 const Export = lazy(() => import('./pages/system/Exchange').then((m) => ({ default: m.Export })));
@@ -63,14 +68,20 @@ const MENU: (Group | Screen)[] = [
     { path: '/customers', name: 'Khách hàng', icon: <TeamOutlined />, needs: [ACL.customers], page: <Customers /> },
     { path: '/marketing', name: 'Tiếp thị', icon: <NotificationOutlined />, routes: [
         { path: '/marketing/promotions', name: 'Khuyến mãi', needs: [ACL.cartRules, ACL.catalogRules], page: <Promotions /> },
+        { path: '/marketing/reviews', name: 'Đánh giá', needs: [ACL.reviews], page: <Reviews /> },
+        { path: '/marketing/rewrites', name: 'Chuyển hướng địa chỉ', needs: [ACL.rewrites], page: <Rewrites /> },
         { path: '/marketing/synonyms', name: 'Từ đồng nghĩa', needs: [ACL.synonyms], page: <Synonyms /> },
     ] },
     { path: '/content', name: 'Nội dung', icon: <BgColorsOutlined />, routes: [
+        { path: '/content/pages', name: 'Trang', needs: [ACL.pages], page: <Texts key="pages" kind="pages" /> },
+        { path: '/content/blocks', name: 'Khối nội dung', needs: [ACL.blocks], page: <Texts key="blocks" kind="blocks" /> },
         { path: '/content/themes', name: 'Giao diện', needs: [ACL.themes], page: <Themes /> },
     ] },
     { path: '/stores', name: 'Cửa hàng', icon: <ShopOutlined />, routes: [
+        { path: '/stores/websites', name: 'Website và cửa hàng', needs: [ACL.stores], page: <Websites /> },
         { path: '/stores/settings', name: 'Cấu hình', needs: [ACL.config], page: <Settings /> },
         { path: '/stores/tax-rates', name: 'Thuế suất', needs: [ACL.tax], page: <TaxRates /> },
+        { path: '/stores/rates', name: 'Tỷ giá', needs: [ACL.rates], page: <Rates /> },
     ] },
     { path: '/system', name: 'Hệ thống', icon: <ToolOutlined />, routes: [
         { path: '/system/data', name: 'Truyền dữ liệu', routes: [

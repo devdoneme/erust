@@ -115,13 +115,13 @@ async fn system() {
         }
     };
     let unique = std::process::id();
-    let (front, back) = (format!("Mat%20truoc-{unique}.png"), format!("back-{unique}.png"));
+    let (front, back) = (format!("M%E1%BA%B7t%20tr%C6%B0%E1%BB%9Bc-{unique}.png"), format!("back-{unique}.png"));
     let waiting = |name: &str| format!("/api/v1/admin/system/import-images/{name}");
     assert_eq!(raw("PUT", waiting(&front), clerk.clone(), b"<svg onload=x>".to_vec()).await.0, BAD);
     assert_eq!(raw("PUT", waiting("..%2Fx.png"), clerk.clone(), png(1)).await.0, BAD);
     assert_eq!(raw("PUT", waiting(&front), clerk.clone(), png(1)).await.0, OK);
     assert_eq!(raw("PUT", waiting(&back), clerk.clone(), png(2)).await.0, OK);
-    let front = front.replace("%20", " ");
+    let front = format!("Mặt trước-{unique}.png");
     let csv = format!("sku,base_image,additional_images\nSYS-1,{front},{back}\n");
     let found = api.import(&boss, "products", "&check=1", &csv).await;
     assert_eq!(found["status"], "done", "{found}");

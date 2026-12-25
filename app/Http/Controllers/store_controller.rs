@@ -41,12 +41,12 @@ fn taken() -> ApiError {
 
 pub async fn websites(headers: HeaderMap) -> ApiResult<Json<Value>> {
     authorize(&headers, STORES).await?;
-    let rows: Vec<(i64, String, String, i64)> =
-        sqlx::query_as("SELECT id, code, name, default_group_id FROM websites ORDER BY sort_order, id")
+    let rows: Vec<(i64, String, String, i64, i64, i64)> =
+        sqlx::query_as("SELECT id, code, name, default_group_id, sort_order, is_default FROM websites ORDER BY sort_order, id")
             .fetch_all(pool()?)
             .await?;
-    Ok(Json(rows.into_iter().map(|(id, code, name, group)| {
-        json!({ "id": id, "code": code, "name": name, "default_group_id": group })
+    Ok(Json(rows.into_iter().map(|(id, code, name, group, order, default)| {
+        json!({ "id": id, "code": code, "name": name, "default_group_id": group, "sort_order": order, "is_default": default == 1 })
     }).collect()))
 }
 
@@ -65,14 +65,14 @@ pub async fn groups(headers: HeaderMap) -> ApiResult<Json<Value>> {
 
 pub async fn views(headers: HeaderMap) -> ApiResult<Json<Value>> {
     authorize(&headers, STORES).await?;
-    let rows: Vec<(i64, String, String, i64, i64, i64)> = sqlx::query_as(
-        "SELECT id, code, name, website_id, group_id, is_active FROM stores ORDER BY sort_order, id",
+    let rows: Vec<(i64, String, String, i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, code, name, website_id, group_id, is_active, sort_order FROM stores ORDER BY sort_order, id",
     )
     .fetch_all(pool()?)
     .await?;
-    Ok(Json(rows.into_iter().map(|(id, code, name, website, group, active)| {
+    Ok(Json(rows.into_iter().map(|(id, code, name, website, group, active, order)| {
         json!({ "id": id, "code": code, "name": name, "website_id": website,
-            "store_group_id": group, "is_active": active })
+            "store_group_id": group, "is_active": active, "sort_order": order })
     }).collect()))
 }
 
@@ -130,6 +130,160 @@ pub async fn create_website(headers: HeaderMap, Json(body): Json<SaveWebsite>) -
     // Rules without a website restriction cover the new one too.
     price_rules::reindex(None).await?;
     Ok(Json(id))
+}
+
+#[derive(Deserialize)]
+pub struct ChangeWebsite {
+    website: WebsiteChanges,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebsiteChanges {
+    name: Option<String>,
+    sort_order: Option<i64>,
+    default_group_id: Option<i64>,
+    /// Only `true`: another website takes its place.
+    #[serde(default)]
+    is_default: bool,
+}
+
+/// PUT /V1/store/websites/{id}
+pub async fn update_website(headers: HeaderMap, Path(id): Path<i64>, Json(body): Json<ChangeWebsite>) -> ApiResult<Json<bool>> {
+    authorize(&headers, STORES).await?;
+    let w = body.website;
+    if let Some(name) = &w.name {
+        check_name(name)?;
+    }
+    let mut tx = pool()?.begin().await?;
+    let done = sqlx::query(
+        "UPDATE websites SET name = COALESCE($1, name), sort_order = COALESCE($2, sort_order), \
+         default_group_id = COALESCE($3, default_group_id) WHERE id = $4 AND id > 0",
+    )
+    .bind(w.name.as_deref().map(str::trim))
+    .bind(w.sort_order)
+    .bind(w.default_group_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::not_found("No such website."));
+    }
+    if w.is_default {
+        sqlx::query("UPDATE websites SET is_default = CASE WHEN id = $1 THEN 1 ELSE 0 END").bind(id).execute(&mut *tx).await?;
+    }
+    // Every address without a store of its own opens the default one.
+    if w.is_default || w.default_group_id.is_some() {
+        let (own, open): (i64, i64) = sqlx::query_as(
+            "SELECT COUNT(g.id), COUNT(s.id) FROM websites w LEFT JOIN store_groups g ON g.id = w.default_group_id AND g.website_id = w.id \
+             LEFT JOIN stores s ON s.id = g.default_store_id AND s.is_active = 1 AND s.id > 0 WHERE w.id = $1",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if own == 0 {
+            return Err(ApiError::bad_request("The default group must be one of this website."));
+        }
+        if open == 0 {
+            return Err(ApiError::bad_request("The default group needs an active store view first."));
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(true))
+}
+
+/// DELETE /V1/store/websites/{id} - once it has no groups.
+pub async fn delete_website(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
+    authorize(&headers, STORES).await?;
+    let mut tx = pool()?.begin().await?;
+    let found: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT is_default, (SELECT COUNT(*) FROM store_groups g WHERE g.website_id = w.id) FROM websites w WHERE id = $1 AND id > 0 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match found {
+        None => return Err(ApiError::not_found("No such website.")),
+        Some((1, _)) => return Err(ApiError::bad_request("The default website cannot be deleted.")),
+        Some((_, 0)) => {}
+        Some(_) => return Err(ApiError::bad_request("Delete its groups first.")),
+    }
+    for query in [
+        "DELETE FROM product_websites WHERE website_id = $1",
+        "DELETE FROM product_website_prices WHERE website_id = $1",
+        "DELETE FROM product_alerts WHERE website_id = $1",
+        "DELETE FROM core_config_data WHERE scope = 'websites' AND scope_id = $1",
+        "DELETE FROM websites WHERE id = $1",
+    ] {
+        sqlx::query(query).bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    price_rules::reindex(None).await?;
+    Ok(Json(true))
+}
+
+/// DELETE /V1/store/storeGroups/{id} - once it has no store views.
+pub async fn delete_group(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
+    authorize(&headers, STORES).await?;
+    let mut tx = pool()?.begin().await?;
+    let found: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM stores s WHERE s.group_id = g.id), \
+         (SELECT COUNT(*) FROM store_groups o JOIN websites w ON w.id = o.website_id AND w.default_group_id = g.id WHERE o.id <> g.id) \
+         FROM store_groups g WHERE id = $1 AND id > 0 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match found {
+        None => return Err(ApiError::not_found("No such store group.")),
+        Some((0, 0)) => {}
+        Some((0, _)) => return Err(ApiError::bad_request("It is its website's default group. Choose another one first.")),
+        Some(_) => return Err(ApiError::bad_request("Delete its store views first.")),
+    }
+    sqlx::query("UPDATE websites SET default_group_id = 0 WHERE default_group_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM store_groups WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(true))
+}
+
+/// DELETE /V1/store/storeViews/{id} - with its own texts and settings. One
+/// that was in use stays, for its orders; it can be disabled.
+pub async fn delete_view(headers: HeaderMap, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
+    authorize(&headers, STORES).await?;
+    let mut tx = pool()?.begin().await?;
+    let found: Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM store_groups g WHERE g.default_store_id = s.id AND EXISTS (SELECT 1 FROM stores o WHERE o.group_id = g.id AND o.id <> s.id)), \
+         (SELECT COUNT(*) FROM websites w JOIN store_groups g ON g.id = w.default_group_id WHERE w.is_default = 1 AND g.default_store_id = s.id), \
+         (SELECT COUNT(*) FROM (SELECT store_id FROM sales_orders UNION ALL SELECT store_id FROM quotes UNION ALL SELECT store_id FROM customers \
+            UNION ALL SELECT store_id FROM pos_registers UNION ALL SELECT store_id FROM contact_messages) u WHERE u.store_id = s.id) \
+         FROM stores s WHERE id = $1 AND id > 0 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match found {
+        None => return Err(ApiError::not_found("No such store view.")),
+        Some((0, 0, 0)) => {}
+        Some((0, 0, _)) => return Err(ApiError::bad_request("It has orders, carts, customers, tills or messages. Disable it instead.")),
+        Some(_) => return Err(ApiError::bad_request("It is a default store view. Choose another one first.")),
+    }
+    for query in [
+        "DELETE FROM product_store_values WHERE store_id = $1",
+        "DELETE FROM category_store_values WHERE store_id = $1",
+        "DELETE FROM cms_pages WHERE store_id = $1",
+        "DELETE FROM cms_blocks WHERE store_id = $1",
+        "DELETE FROM variables WHERE store_id = $1",
+        "DELETE FROM url_rewrites WHERE store_id = $1",
+        "DELETE FROM checkout_agreements WHERE store_id = $1",
+        "DELETE FROM search_synonyms WHERE store_id = $1",
+        "DELETE FROM core_config_data WHERE scope = 'stores' AND scope_id = $1",
+        "UPDATE store_groups SET default_store_id = 0 WHERE default_store_id = $1",
+        "DELETE FROM stores WHERE id = $1",
+    ] {
+        sqlx::query(query).bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(Json(true))
 }
 
 async fn check_root(id: i64) -> ApiResult<()> {
@@ -464,6 +618,20 @@ pub async fn currency_info() -> ApiResult<Json<Value>> {
             json!({ "currency_to": code, "rate": *rate as f64 / currency::ONE as f64 })
         }).collect::<Vec<_>>(),
     })))
+}
+
+/// GET /V1/directory/currency/rates - all of them, also those no store offers.
+pub async fn rates(headers: HeaderMap) -> ApiResult<Json<Value>> {
+    authorize(&headers, RATES).await?;
+    let rows: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT currency_from, currency_to, rate_e12 FROM directory_currency_rate ORDER BY currency_from, currency_to")
+            .fetch_all(pool()?)
+            .await?;
+    let rates: Vec<Value> = rows
+        .into_iter()
+        .map(|(from, to, rate)| json!({ "currency_from": from, "currency_to": to, "rate": rate as f64 / currency::ONE as f64 }))
+        .collect();
+    Ok(Json(json!({ "base_currency_code": store::current().await?.base, "rates": rates })))
 }
 
 #[derive(Deserialize)]

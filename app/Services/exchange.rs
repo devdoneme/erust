@@ -267,7 +267,8 @@ async fn picture(given: &str, pending: &mut Vec<(PathBuf, String)>) -> Result<St
         false => None,
     };
     let bytes = bytes.ok_or_else(|| format!("there is no picture {given}"))?;
-    let name = media::name(given, &bytes).map_err(|why| format!("{given}: {why}"))?;
+    let plain = media::plain(given).await.map_err(|e| e.1)?;
+    let name = media::name(&plain, &bytes).map_err(|why| format!("{given}: {why}"))?;
     pending.push((path, name.clone()));
     Ok(name)
 }

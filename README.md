@@ -175,10 +175,12 @@ The `Content-Currency` header or the `currency` cookie picks a currency.
 |---|---|
 | GET | `/V1/store/websites`, `storeGroups`, `storeViews`, `storeConfigs` (under `/V1/store/`) |
 | POST | `/V1/store/websites`, `/V1/store/storeGroups`, `/V1/store/storeViews` |
+| PUT, DELETE | `/V1/store/websites/{id}`: `{"website": {"name", "sort_order", "default_group_id", "is_default"}}` |
+| DELETE | `/V1/store/storeGroups/{id}`, `/V1/store/storeViews/{id}`: empty ones, and store views nobody used |
 | PUT | `/V1/store/storeGroups/{id}`, `/V1/store/storeViews/{id}` |
 | GET, PUT | `/V1/config`: `{"scope": "stores", "scope_id": 2, "path": "...", "value": "..."}`; `null` removes it |
 | GET | `/V1/directory/currency` |
-| PUT | `/V1/directory/currency/rates`: `{"rates": [{"currency_to": "JPY", "rate": 150}]}` |
+| GET, PUT | `/V1/directory/currency/rates`: `{"rates": [{"currency_to": "JPY", "rate": 150}]}` |
 | POST, DELETE | `/V1/products/{sku}/websites[/{websiteId}]` |
 | PUT | `/V1/categories/{id}` |
 | DELETE | `/rest/{code}/V1/products/{sku}/store-values` (use the defaults again) |
@@ -348,6 +350,8 @@ Without that variable the test is skipped.
 
 Each account chooses its own theme, colour and menu layout under *Tài khoản của tôi → Thiết lập giao diện* (`PUT /api/v1/admin/account/layout`).
 
+Reviews, URL rewrites, pages, blocks, currency rates and the tree of websites, groups and store views have screens in the menus where Magento has them. They use `/api/v1/admin/reviews`, `/api/v1/admin/rewrites` and `/api/v1/admin/cms/{pages|blocks}`, which list drafts and the text as typed and change things by id; `store_id` 0 is every store view.
+
 ## System menu
 
 Under `/admin/system`, with `/api/v1/admin/system` behind it:
@@ -431,7 +435,8 @@ Theme files are code: install only those you trust. In the admin, **Giao diện*
 | Inventory (MSI) | partial: places, reservations, safety stock (above); the web sells from one place |
 | Swatches, Weee, Msrp, Vault, Persistent, Multishipping, Captcha, TwoFactorAuth, LoginAsCustomer, videos in the gallery, async/bulk REST API | not started |
 | Adobe Commerce modules (Rma, Reward, GiftCard, Staging, ...) | not started |
-| Review, Wishlist, Newsletter | partial: API only, erust paths |
+| Review | partial: one rating of 1 to 5, approval in the admin; written through the API |
+| Wishlist, Newsletter | partial: API only, erust paths |
 | Address book, password reset | partial: API only |
 | Transactional email | partial: order confirmation, invoice, shipment, refund, password reset (`cargo run -- queue:work`) |
 | Other indexers | partial: catalog rule prices, search words; category products is a live view |

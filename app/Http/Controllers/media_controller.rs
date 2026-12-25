@@ -40,7 +40,7 @@ pub async fn file(Path(name): Path<String>, request: Request) -> ApiResult<Respo
 }
 
 async fn save(product: i64, given: &str, bytes: &[u8], label: &str, first: bool) -> ApiResult<i64> {
-    let name = media::name(given, bytes).map_err(bad)?;
+    let name = media::name(&media::plain(given).await?, bytes).map_err(bad)?;
     if label.len() > 255 {
         return Err(ApiError::bad_request("The label is too long."));
     }

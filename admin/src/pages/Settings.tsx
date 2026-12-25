@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { PageContainer, ProCard, ProForm, ProFormDigit, ProFormSelect, ProFormText } from '@ant-design/pro-components';
 import { Alert, App, Select, Spin } from 'antd';
+import { useSearchParams } from 'react-router-dom';
 import { get, message as text, put } from '../api';
 
 interface Setting { scope: string; scope_id: number; path: string; value: string }
@@ -52,7 +53,11 @@ export default function Settings() {
     const [form] = ProForm.useForm<Values>();
     const [all, setAll] = useState<Setting[]>();
     const [scopes, setScopes] = useState([{ value: 'default:0', label: 'Tất cả cửa hàng' }]);
-    const [scope, setScope] = useState('default:0');
+    // The websites screen opens this one at a website or a store view.
+    const [query, setQuery] = useSearchParams();
+    const asked = query.get('scope') ?? '';
+    const scope = /^(websites|stores):\d+$/.test(asked) ? asked : 'default:0';
+    const setScope = (to: string) => setQuery(to === 'default:0' ? {} : { scope: to }, { replace: true });
     const [error, setError] = useState('');
     const load = () => get<Setting[]>('rest/config').then(setAll, (e) => setError(text(e)));
     useEffect(() => {

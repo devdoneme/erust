@@ -20,6 +20,7 @@ pub mod group_controller;
 pub mod link_controller;
 pub mod list_controller;
 pub mod magento_controller;
+pub mod manage_controller;
 pub mod media_controller;
 pub mod order_controller;
 pub mod pos_controller;

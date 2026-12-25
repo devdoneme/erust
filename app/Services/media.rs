@@ -39,6 +39,11 @@ fn extension(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Without accents, so that a name in Vietnamese stays readable.
+pub async fn plain(name: &str) -> ApiResult<String> {
+    Ok(sqlx::query_as::<_, (String,)>("SELECT unaccent($1)").bind(name).fetch_one(pool()?).await?.0)
+}
+
 /// The name a picture is kept under: `ao-thun-3f9c0d12ab45.jpg`.
 pub fn name(given: &str, bytes: &[u8]) -> Result<String, &'static str> {
     if bytes.len() > LARGEST {

@@ -3,7 +3,7 @@
 use crate::controllers::{
     access_controller as access, address_controller as address, content_controller as content, feed_controller as feed,
     download_controller as download, link_controller as link, sales_controller as sales,
-    cms_controller as cms, engagement_controller as engagement, media_controller as media,
+    cms_controller as cms, engagement_controller as engagement, manage_controller as manage, media_controller as media,
     bundle_controller as bundle,
     configurable_controller as configurable,
     admin_controller as admin,
@@ -59,6 +59,17 @@ pub fn lists() -> Router {
         .get("/admin/rules/{kind}", list::rules)
         .get("/admin/orders/{id}/documents", list::documents)
         .get("/admin/summary", list::summary)
+        .get("/admin/reviews", manage::reviews)
+        .put("/admin/reviews/{id}", manage::judge_review)
+        .delete("/admin/reviews/{id}", manage::delete_review)
+        .get("/admin/cms/{kind}", manage::texts)
+        .post("/admin/cms/{kind}", manage::create_text)
+        .put("/admin/cms/{kind}/{id}", manage::update_text)
+        .delete("/admin/cms/{kind}/{id}", manage::delete_text)
+        .get("/admin/rewrites", manage::list_rewrites)
+        .post("/admin/rewrites", manage::create_rewrite)
+        .put("/admin/rewrites/{id}", manage::update_rewrite)
+        .delete("/admin/rewrites/{id}", content::delete_rewrite)
         .get("/admin/acl", access::resources)
         .get("/admin/account", access::account)
         .put("/admin/account", access::save_account)
@@ -138,16 +149,21 @@ pub fn v1() -> Router {
         .delete("/V1/products/{sku}/store-values", catalog::use_defaults)
         .get("/V1/store/websites", store::websites)
         .post("/V1/store/websites", store::create_website)
+        .put("/V1/store/websites/{id}", store::update_website)
+        .delete("/V1/store/websites/{id}", store::delete_website)
         .get("/V1/store/storeGroups", store::groups)
         .post("/V1/store/storeGroups", store::create_group)
         .put("/V1/store/storeGroups/{id}", store::update_group)
+        .delete("/V1/store/storeGroups/{id}", store::delete_group)
         .get("/V1/store/storeViews", store::views)
         .post("/V1/store/storeViews", store::create_view)
         .put("/V1/store/storeViews/{id}", store::update_view)
+        .delete("/V1/store/storeViews/{id}", store::delete_view)
         .get("/V1/store/storeConfigs", store::store_configs)
         .get("/V1/config", store::settings)
         .put("/V1/config", store::save_setting)
         .get("/V1/directory/currency", store::currency_info)
+        .get("/V1/directory/currency/rates", store::rates)
         .put("/V1/directory/currency/rates", store::save_rates)
         .get("/V1/categories/{id}/products", catalog::category_products)
         .post("/V1/categories/{id}/products", catalog::assign_product)

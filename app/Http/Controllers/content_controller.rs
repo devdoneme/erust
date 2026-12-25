@@ -10,12 +10,12 @@ use serde::Deserialize;
 use crate::middleware::admin::authorize;
 use crate::services::{content, rewrites, store, ApiError, ApiResult};
 
-const BLOCKS: &str = "Magento_Cms::block";
+pub(crate) const BLOCKS: &str = "Magento_Cms::block";
 const VARIABLES: &str = "Magento_Variable::variable";
-const REWRITES: &str = "Magento_UrlRewrite::urlrewrite";
+pub(crate) const REWRITES: &str = "Magento_UrlRewrite::urlrewrite";
 const AGREEMENTS: &str = "Magento_CheckoutAgreements::checkoutagreement";
 
-fn is_identifier(value: &str) -> bool {
+pub(crate) fn is_identifier(value: &str) -> bool {
     !value.is_empty() && value.len() <= 100 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
 }
 
@@ -142,24 +142,24 @@ pub struct SaveRewrite {
 }
 
 #[derive(Deserialize)]
-struct Rewrite {
-    request_path: String,
-    target_path: String,
+pub struct Rewrite {
+    pub request_path: String,
+    pub target_path: String,
     #[serde(default)]
-    redirect_type: i64,
+    pub redirect_type: i64,
+    /// For the admin app; `/V1` has the store view in its address.
+    #[serde(default)]
+    pub store_id: i64,
 }
 
-/// POST /V1/urlRewrites - returns the id.
-pub async fn save_rewrite(headers: HeaderMap, Json(body): Json<SaveRewrite>) -> ApiResult<Json<i64>> {
-    authorize(&headers, REWRITES).await?;
-    let r = body.rewrite;
+/// `id` is the rewrite this one replaces, or 0.
+pub(crate) async fn check_rewrite(r: &Rewrite, scope: i64, id: i64) -> ApiResult<()> {
     if !rewrites::valid_path(&r.request_path) || r.request_path.contains('?') || !rewrites::valid_path(&r.target_path) {
         return Err(ApiError::bad_request("Paths must be local, without a leading slash."));
     }
     if ![0, 301, 302].contains(&r.redirect_type) {
         return Err(ApiError::bad_request("redirect_type must be 0, 301 or 302."));
     }
-    let scope = scope().await?;
     // Following rewrites from the target must not come back to the request path.
     let mut next = r.target_path.clone();
     for _ in 0..10 {
@@ -167,11 +167,12 @@ pub async fn save_rewrite(headers: HeaderMap, Json(body): Json<SaveRewrite>) -> 
             return Err(ApiError::bad_request("The rewrite would redirect to itself."));
         }
         let found: Option<(String,)> = sqlx::query_as(
-            "SELECT target_path FROM url_rewrites WHERE request_path = $1 AND store_id IN (0, $2) \
+            "SELECT target_path FROM url_rewrites WHERE request_path = $1 AND store_id IN (0, $2) AND id <> $3 \
              ORDER BY store_id DESC LIMIT 1",
         )
         .bind(&next)
         .bind(scope)
+        .bind(id)
         .fetch_optional(pool()?)
         .await?;
         match found {
@@ -179,6 +180,15 @@ pub async fn save_rewrite(headers: HeaderMap, Json(body): Json<SaveRewrite>) -> 
             None => break,
         }
     }
+    Ok(())
+}
+
+/// POST /V1/urlRewrites - returns the id.
+pub async fn save_rewrite(headers: HeaderMap, Json(body): Json<SaveRewrite>) -> ApiResult<Json<i64>> {
+    authorize(&headers, REWRITES).await?;
+    let r = body.rewrite;
+    let scope = scope().await?;
+    check_rewrite(&r, scope, 0).await?;
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO url_rewrites (store_id, request_path, target_path, redirect_type) VALUES ($1, $2, $3, $4) \
          ON CONFLICT (request_path, store_id) DO UPDATE SET target_path = excluded.target_path, \
