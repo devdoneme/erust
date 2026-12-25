@@ -96,6 +96,7 @@ async function setUp() {
     for (let i = 0; ; i++) {
         try { await fetch(ERUST); break; } catch (e) { if (i > 60) throw e; await wait(500); }
     }
+    if (process.env.KEEP) return console.log('\nDemo, with its data as it was: http://localhost:34191\n');
     for (const [path, value] of [['base', 'VND'], ['default', 'VND'], ['allow', 'VND']])
         await api('PUT', '/rest/V1/config', { scope: 'default', scope_id: 0, path: `currency/options/${path}`, value });
     for (const [path, value] of [['general/store_information/name', 'Shop Demo'], ['general/locale/code', 'vi_VN'], ['carriers/flatrate/price', '30000'], ['payment/cashondelivery/active', '1']])

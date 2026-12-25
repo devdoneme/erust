@@ -1,0 +1,63 @@
+[
+  { "title": "Bán hàng", "children": [
+    { "id": "Magento_Sales::actions_view", "title": "Xem đơn hàng" },
+    { "id": "Magento_Sales::invoice", "title": "Lập hóa đơn" },
+    { "id": "Magento_Sales::ship", "title": "Giao hàng" },
+    { "id": "Magento_Sales::creditmemo", "title": "Hoàn tiền" },
+    { "id": "Magento_Sales::cancel", "title": "Hủy đơn" },
+    { "id": "Magento_Sales::hold", "title": "Tạm giữ đơn" },
+    { "id": "Magento_Sales::unhold", "title": "Bỏ tạm giữ" },
+    { "id": "Magento_Sales::comment", "title": "Ghi chú đơn hàng" },
+    { "id": "Magento_Sales::emails", "title": "Gửi lại email" },
+    { "id": "Magento_Sales::sales_invoice", "title": "Xem hóa đơn" },
+    { "id": "Magento_Sales::shipment", "title": "Xem phiếu giao" },
+    { "id": "Magento_Sales::sales_creditmemo", "title": "Xem phiếu hoàn tiền" }
+  ] },
+  { "title": "Bán tại quầy", "children": [
+    { "id": "Erust_Pos::sell", "title": "Bán hàng ở quầy" },
+    { "id": "Erust_Pos::discount", "title": "Giảm giá tại quầy" },
+    { "id": "Erust_Pos::manage", "title": "Quản lý quầy và ca" }
+  ] },
+  { "title": "Sản phẩm và kho", "children": [
+    { "id": "Magento_Catalog::products", "title": "Sản phẩm" },
+    { "id": "Magento_Catalog::categories", "title": "Danh mục" },
+    { "id": "Erust_Pos::stock", "title": "Nhập, chuyển và kiểm kho" },
+    { "id": "Magento_CatalogInventory::cataloginventory", "title": "Báo cáo sắp hết hàng" },
+    { "id": "Erust_Channels::channels", "title": "Kênh bán (sàn)" },
+    { "id": "Magento_ImportExport::import", "title": "Nhập dữ liệu" },
+    { "id": "Magento_ImportExport::export", "title": "Xuất dữ liệu" }
+  ] },
+  { "title": "Khách hàng", "children": [
+    { "id": "Magento_Customer::manage", "title": "Khách hàng" },
+    { "id": "Magento_Customer::group", "title": "Nhóm khách" }
+  ] },
+  { "title": "Tiếp thị", "children": [
+    { "id": "Magento_CatalogRule::promo_catalog", "title": "Giảm giá sản phẩm" },
+    { "id": "Magento_SalesRule::quote", "title": "Khuyến mãi giỏ hàng" },
+    { "id": "Magento_Review::reviews_all", "title": "Đánh giá" },
+    { "id": "Magento_UrlRewrite::urlrewrite", "title": "Chuyển hướng địa chỉ" }
+  ] },
+  { "title": "Nội dung", "children": [
+    { "id": "Magento_Theme::theme", "title": "Giao diện" },
+    { "id": "Magento_Cms::page", "title": "Trang nội dung" },
+    { "id": "Magento_Cms::block", "title": "Khối nội dung" },
+    { "id": "Magento_Variable::variable", "title": "Biến nội dung" },
+    { "id": "Magento_Contact::contact", "title": "Tin nhắn liên hệ" }
+  ] },
+  { "title": "Báo cáo", "children": [
+    { "id": "Magento_Reports::report", "title": "Báo cáo bán hàng" }
+  ] },
+  { "title": "Cấu hình", "children": [
+    { "id": "Magento_Config::config", "title": "Cấu hình chung" },
+    { "id": "Magento_Backend::store", "title": "Cửa hàng và website" },
+    { "id": "Magento_Shipping::config_shipping", "title": "Bảng phí vận chuyển" },
+    { "id": "Magento_CurrencySymbol::currency_rates", "title": "Tỷ giá" },
+    { "id": "Magento_CheckoutAgreements::checkoutagreement", "title": "Điều khoản mua hàng" }
+  ] },
+  { "title": "Hệ thống", "children": [
+    { "id": "Magento_User::acl_users", "title": "Tài khoản quản trị" },
+    { "id": "Magento_User::acl_roles", "title": "Vai trò" },
+    { "id": "Magento_Integration::integrations", "title": "Tích hợp" },
+    { "id": "Magento_Backend::cache", "title": "Bộ nhớ đệm" }
+  ] }
+]

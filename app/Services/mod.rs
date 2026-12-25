@@ -1,3 +1,4 @@
+pub mod acl;
 pub mod admin;
 pub mod cache;
 pub mod catalog;
@@ -16,6 +17,7 @@ pub mod listing;
 pub mod magento;
 pub mod meili;
 pub mod methods;
+pub mod oauth;
 pub mod opensearch;
 pub mod pos;
 pub mod pos_desk;

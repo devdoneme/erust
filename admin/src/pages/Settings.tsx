@@ -30,6 +30,12 @@ const GROUPS: { title: string; fields: Field[] }[] = [
         { path: 'payment/checkmo/active', label: 'Séc / lệnh chuyển tiền', kind: 'switch' },
         { path: 'payment/purchaseorder/active', label: 'Đơn mua hàng', kind: 'switch' },
     ] },
+    { title: 'Bảo mật', fields: [
+        { path: 'admin/security/lockout_failures', label: 'Khóa sau số lần sai mật khẩu', kind: 'amount', hint: 'Mặc định 6. 0 là không khóa', everywhere: true },
+        { path: 'admin/security/lockout_threshold', label: 'Khóa trong (phút)', kind: 'amount', hint: 'Mặc định 30', everywhere: true },
+        { path: 'oauth/access_token_lifetime/admin', label: 'Phiên đăng nhập admin (giờ)', kind: 'amount', hint: 'Mặc định 4', everywhere: true },
+        { path: 'oauth/consumer/enable_integration_as_bearer', label: 'Tích hợp dùng Bearer token', kind: 'switch', hint: 'Cho phép gọi API chỉ bằng access token, không cần chữ ký OAuth. Kém an toàn hơn', everywhere: true },
+    ] },
     { title: 'Email và khác', fields: [
         { path: 'sales_email/invoice/enabled', label: 'Email hóa đơn', kind: 'switch' },
         { path: 'sales_email/shipment/enabled', label: 'Email giao hàng', kind: 'switch' },

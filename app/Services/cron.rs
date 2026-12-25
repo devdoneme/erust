@@ -20,6 +20,7 @@ async fn run() -> Result<(), sqlx::Error> {
     for statement in [
         "DELETE FROM customer_tokens WHERE expires_at <= unixepoch()",
         "DELETE FROM admin_tokens WHERE expires_at <= unixepoch()",
+        "DELETE FROM oauth_nonces WHERE timestamp < unixepoch() - 1800",
         "DELETE FROM outbox_events WHERE status = 'processed' AND created_at < now() - INTERVAL '7 days'",
         "DELETE FROM channel_events WHERE status = 'processed' AND created_at < now() - INTERVAL '30 days'",
         "DELETE FROM inventory_reservations WHERE status IN ('released', 'expired') AND channel = 'web' \

@@ -1041,7 +1041,9 @@ name = "erust"
 version = "0.1.0"
 dependencies = [
  "async-graphql",
+ "base64 0.22.1",
  "dotenvy",
+ "getrandom 0.4.4",
  "hmac 0.12.1",
  "jsonschema",
  "larust-core",

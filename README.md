@@ -336,6 +336,14 @@ Without that variable the test is skipped.
 
 `npm run dev` serves it with live reload. Screens follow the account's ACL resources; `Magento_Theme::theme` opens the theme editor.
 
+## Accounts, roles and integrations
+
+`/admin/access` manages admin accounts and roles, `/admin/integrations` the keys of other systems. The resources to choose from are in `config/acl.json`. Changes ask for one's own password, nobody can give more access than they have, and one active account with all resources always remains. `admin:create <name> [resources]` still works from the command line.
+
+An integration signs its requests with OAuth 1.0a (HMAC-SHA256), as with Magento, so existing clients work with new keys. With a callback URL, activating it posts the keys there, and it fetches its token from `/oauth/token/request` and `/oauth/token/access` within five minutes. The access token alone is accepted as a bearer token only with `oauth/consumer/enable_integration_as_bearer`. OAuth needs the secrets themselves, so they are in the `integrations` table as they are: protect the database and its backups.
+
+Not here yet: password reset by email and password expiry for admin accounts, and two-factor sign-in.
+
 ## Themes
 
 A theme is a folder in `themes/`. Changes to its files show within about a second, without building erust.

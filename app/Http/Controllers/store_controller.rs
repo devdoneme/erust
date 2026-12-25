@@ -349,15 +349,21 @@ pub struct Setting {
 
 /// Prices, orders and rates are stored in the base currency, and one catalog
 /// index serves all websites, so these cannot differ between scopes.
-const GLOBAL_ONLY: [&str; 2] = ["currency/options/base", "catalog/price/scope"];
+const GLOBAL_ONLY: [&str; 6] = [
+    "currency/options/base", "catalog/price/scope", "admin/security/lockout_failures", "admin/security/lockout_threshold",
+    "oauth/access_token_lifetime/admin", crate::services::oauth::BEARER_SETTING,
+];
 
 fn valid_setting(path: &str, value: &str) -> bool {
     let amount = || value.parse::<f64>().is_ok_and(|v| (0.0..=1_000_000_000.0).contains(&v));
     match path {
         "catalog/price/scope" | "checkout/options/enable_agreements" | "sendfriend/email/enabled"
-        | "sales_email/invoice/enabled" | "sales_email/shipment/enabled" | "sales_email/creditmemo/enabled" => {
+        | "oauth/consumer/enable_integration_as_bearer" | "sales_email/invoice/enabled" | "sales_email/shipment/enabled" | "sales_email/creditmemo/enabled" => {
             value == "0" || value == "1"
         }
+        "admin/security/lockout_failures" => value.parse().is_ok_and(|v: i64| (0..=100).contains(&v)),
+        "admin/security/lockout_threshold" => value.parse().is_ok_and(|v: i64| (1..=100_000).contains(&v)),
+        "oauth/access_token_lifetime/admin" => value.parse().is_ok_and(|v: i64| (1..=720).contains(&v)),
         "currency/options/base" | "currency/options/default" => currency::is_code(value),
         "currency/options/allow" => value.split(',').all(|c| currency::is_code(c.trim())),
         "general/locale/code" => {

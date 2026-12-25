@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { ProLayout } from '@ant-design/pro-components';
 import {
-    AppstoreOutlined, BgColorsOutlined, DashboardOutlined, GiftOutlined, InboxOutlined, LogoutOutlined, SettingOutlined, ShopOutlined,
+    ApiOutlined, AppstoreOutlined, BgColorsOutlined, DashboardOutlined, GiftOutlined, InboxOutlined, LogoutOutlined, SafetyOutlined, SettingOutlined, ShopOutlined,
     ShoppingCartOutlined, TagsOutlined, TeamOutlined, UserOutlined, WalletOutlined,
 } from '@ant-design/icons';
 import { Dropdown, Result, Spin } from 'antd';
@@ -21,6 +21,9 @@ const Customers = lazy(() => import('./pages/Customers'));
 const Pos = lazy(() => import('./pages/Pos'));
 const Themes = lazy(() => import('./pages/Themes'));
 const Theme = lazy(() => import('./pages/Theme'));
+const Access = lazy(() => import('./pages/Access'));
+const Integrations = lazy(() => import('./pages/Integrations'));
+const Account = lazy(() => import('./pages/Account'));
 const Settings = lazy(() => import('./pages/Settings'));
 
 const MENU = [
@@ -34,6 +37,8 @@ const MENU = [
     { path: '/customers', name: 'Khách hàng', icon: <TeamOutlined />, needs: [ACL.customers] },
     { path: '/pos', name: 'Bán tại quầy', icon: <WalletOutlined />, needs: [ACL.sell] },
     { path: '/themes', name: 'Giao diện', icon: <BgColorsOutlined />, needs: [ACL.themes] },
+    { path: '/access', name: 'Tài khoản và quyền', icon: <SafetyOutlined />, needs: [ACL.users, ACL.roles] },
+    { path: '/integrations', name: 'Tích hợp', icon: <ApiOutlined />, needs: [ACL.integrations] },
     { path: '/settings', name: 'Cấu hình', icon: <SettingOutlined />, needs: [ACL.config] },
 ];
 
@@ -58,7 +63,7 @@ export function Shell() {
                 size: 'small',
                 title: current().username,
                 render: (_, dom) => (
-                    <Dropdown menu={{ items: [{ key: 'out', icon: <LogoutOutlined />, label: 'Đăng xuất', onClick: signOut }] }}>{dom}</Dropdown>
+                    <Dropdown menu={{ items: [{ key: 'me', icon: <UserOutlined />, label: <Link to="/account">Tài khoản của tôi</Link> }, { key: 'out', icon: <LogoutOutlined />, label: 'Đăng xuất', onClick: signOut }] }}>{dom}</Dropdown>
                 ),
             }}
         >
@@ -78,6 +83,9 @@ export function Shell() {
                         <Route path="/pos" element={<Pos />} />
                         <Route path="/themes" element={<Themes />} />
                         <Route path="/themes/:name" element={<Theme key={pathname} />} />
+                        <Route path="/access" element={<Access />} />
+                        <Route path="/integrations" element={<Integrations />} />
+                        <Route path="/account" element={<Account />} />
                         <Route path="/settings" element={<Settings />} />
                         <Route path="*" element={<Result status="404" title="Không tìm thấy trang" />} />
                     </Routes>

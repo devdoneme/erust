@@ -49,7 +49,7 @@ async function send<T>(method: string, path: string, body?: unknown, query?: Que
 export const get = <T>(path: string, query?: Query) => send<T>('GET', path, undefined, query);
 export const post = <T>(path: string, body: unknown = {}) => send<T>('POST', path, body);
 export const put = <T>(path: string, body: unknown = {}) => send<T>('PUT', path, body);
-export const del = <T>(path: string) => send<T>('DELETE', path);
+export const del = <T>(path: string, body?: unknown) => send<T>('DELETE', path, body);
 
 export async function start(): Promise<Session> {
     session = await get<Session>('session');
@@ -105,6 +105,9 @@ export const ACL = {
     tills: 'Erust_Pos::manage',
     config: 'Magento_Config::config',
     themes: 'Magento_Theme::theme',
+    users: 'Magento_User::acl_users',
+    roles: 'Magento_User::acl_roles',
+    integrations: 'Magento_Integration::integrations',
     reports: 'Magento_Reports::report',
     lowStock: 'Magento_CatalogInventory::cataloginventory',
 };

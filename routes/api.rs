@@ -1,7 +1,7 @@
 // Magento REST paths. Mounted under API_PREFIX (`/rest`) by `src/lib.rs`.
 // No CSRF: these are token / cart-id authenticated, not cookie authenticated.
 use crate::controllers::{
-    address_controller as address, content_controller as content, feed_controller as feed,
+    access_controller as access, address_controller as address, content_controller as content, feed_controller as feed,
     download_controller as download, link_controller as link, sales_controller as sales,
     cms_controller as cms, engagement_controller as engagement,
     bundle_controller as bundle,
@@ -39,6 +39,13 @@ pub fn channels() -> Router {
         .put("/inventory/levels/{sku}/safety-stock", channel::safety)
 }
 
+/// Where integrations fetch their tokens, at Magento's addresses.
+pub fn oauth() -> Router {
+    Router::new()
+        .post("/oauth/token/request", access::request_token)
+        .post("/oauth/token/access", access::access_token)
+}
+
 /// The admin's tables, under `/api/v1`.
 pub fn lists() -> Router {
     Router::new()
@@ -48,6 +55,26 @@ pub fn lists() -> Router {
         .get("/admin/rules/{kind}", list::rules)
         .get("/admin/orders/{id}/documents", list::documents)
         .get("/admin/summary", list::summary)
+        .get("/admin/acl", access::resources)
+        .get("/admin/account", access::account)
+        .put("/admin/account", access::save_account)
+        .get("/admin/roles", access::roles)
+        .post("/admin/roles", access::create_role)
+        .put("/admin/roles/{id}", access::update_role)
+        .delete("/admin/roles/{id}", access::delete_role)
+        .get("/admin/users", access::users)
+        .post("/admin/users", access::create_user)
+        .put("/admin/users/{id}", access::update_user)
+        .delete("/admin/users/{id}", access::delete_user)
+        .post("/admin/users/{id}/unlock", access::unlock)
+        .post("/admin/users/{id}/sign-out", access::sign_out)
+        .get("/admin/integrations", access::integrations)
+        .post("/admin/integrations", access::create_integration)
+        .put("/admin/integrations/{id}", access::update_integration)
+        .delete("/admin/integrations/{id}", access::delete_integration)
+        .post("/admin/integrations/{id}/activate", access::activate)
+        .post("/admin/integrations/{id}/deactivate", access::deactivate)
+        .post("/admin/integrations/{id}/keys", access::show_keys)
         .get("/admin/themes", theme::list)
         .get("/admin/themes/{name}", theme::show)
         .put("/admin/themes/{name}/draft", theme::save_draft)

@@ -1,3 +1,4 @@
+pub mod access_controller;
 pub mod account_controller;
 pub mod address_controller;
 pub mod admin_controller;

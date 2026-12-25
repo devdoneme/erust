@@ -118,6 +118,7 @@ pub fn router(app: &larust_core::Application) -> larust_http::Router {
         .merge("/api/v1", routes::api::catalog().middleware(larust_http::throttle::per_minute(600)))
         .merge("/api/v1", routes::api::channels())
         .merge("/api/v1", routes::api::lists().middleware(larust_http::throttle::per_minute(600)))
+        .merge("", routes::api::oauth().middleware(larust_http::throttle::per_minute(60)))
         .merge("", routes::graphql::routes())
 }
 
@@ -146,5 +147,6 @@ pub async fn http(app: &larust_core::Application) -> Result<larust_http::axum::R
         .await?;
     // Larust's own `public/` fallback is never reached behind `wrap`.
     let router = route.into_axum_router().fallback_service(files);
-    Ok(services::store::wrap(router, &app.config().api_prefix))
+    let whole = services::store::wrap(router, &app.config().api_prefix);
+    Ok(whole.layer(larust_http::axum::middleware::from_fn(services::oauth::layer)))
 }
